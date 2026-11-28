@@ -12,6 +12,7 @@ import hashlib
 import json
 import logging
 import re
+from datetime import datetime
 from pathlib import Path
 
 from ..skills.llm_client import make_chat
@@ -2278,6 +2279,23 @@ def rebuild_gen_files_from_db(conn, task_id: int, ws: Path) -> int:
     return rewritten
 
 
+def collect_gate_archive(task_id: int, label: str, r) -> None:
+    """闸废案完整输出落档（0'' 取证缺口实锤 2026-11-29：[-160:] 截断把根因
+    ModuleNotFoundError 切掉、log 只打 stderr 恒空——完整 stdout+stderr 落
+    COLLECT_GATE_FAIL_DIR 留档，tail-160 的 reasons 只是消息摘要）。fail-open：
+    留档失败不引入新失败面。"""
+    try:
+        d = Path(config.COLLECT_GATE_FAIL_DIR)
+        d.mkdir(parents=True, exist_ok=True)
+        fname = f"t{task_id}_{datetime.now().strftime('%Y%m%d_%H%M%S')}_{label}"
+        (d / (fname.replace("/", "_") + ".txt")).write_text(
+            f"exit={r.exit_code}\n--- stdout ---\n{r.stdout or ''}\n"
+            f"--- stderr ---\n{r.stderr or ''}\n", encoding="utf-8")
+    except Exception:      # noqa: BLE001 —— 留档失败不引入新失败面
+        log.warning("collect_gate 留档失败 task=%s label=%s", task_id, label,
+                    exc_info=True)
+
+
 def collect_gate_files(runner, container, conn, task_id: int, ws: Path) -> list[str]:
     """阶段一顺延的收集闸（两阶段执行图 provision 快照后补跑）：逐生成文件做容器内收集闸
     （Python: pytest --collect-only / JS: node --check / PHP: php -l），失败文件整体废案，
@@ -2306,7 +2324,12 @@ def collect_gate_files(runner, container, conn, task_id: int, ws: Path) -> list[
         r = runner.exec_in(container, gate_cmd, timeout_s=120)
         if r.exit_code == 0:
             continue
-        reasons[fname] = (r.stderr or r.stdout or "").strip()[-160:]
+        # A-2（0'' 取证缺口实锤 2026-11-29）：pytest 报错在 stdout——合并取值
+        # （stdout 在前）且禁空；完整输出落档，tail-160 只是消息摘要
+        merged = ((r.stdout or "") + "\n" + (r.stderr or "")).strip()
+        reasons[fname] = merged[-160:] if merged else \
+            f"（闸输出为空，exit={r.exit_code}）"
+        collect_gate_archive(task_id, fname, r)
         dropped.append(fname)
         (Path(ws) / fname).unlink(missing_ok=True)
         runner.exec_in(container, ["rm", "-f", f"/work/{fname}"], timeout_s=30)
@@ -2319,7 +2342,7 @@ def collect_gate_files(runner, container, conn, task_id: int, ws: Path) -> list[
                          (task_id, fname))
             conn.commit()
         log.warning("collect_gate_files task=%s 废案 %s: %s", task_id, fname,
-                    (r.stderr or "")[-160:])
+                    reasons[fname])
     # 项目级闸（go/java）：闸命令本身编译全项目/包，文件级归责不了——整组一次。
     # 闸执行证据留痕（1142 教训：闸为何没拦住 [build failed] 无从定位——证据蒸发）。
     for lang, pats in (("go", ("TestGen*_test.go",)),
@@ -2333,9 +2356,13 @@ def collect_gate_files(runner, container, conn, task_id: int, ws: Path) -> list[
             log.info("collect_gate_files task=%s %s 项目级闸通过（%s 个生成文件）",
                      task_id, lang, len(files))
             continue
-        # C4：项目级闸整组废案同样带原因（go build/mvn 编译错误尾部）
+        # C4：项目级闸整组废案同样带原因（go build/mvn 编译错误尾部）；A-2 同法合并禁空+落档
+        merged = ((r.stdout or "") + "\n" + (r.stderr or "")).strip()
+        group_reason = merged[-160:] if merged else \
+            f"（闸输出为空，exit={r.exit_code}）"
         for fname in files:
-            reasons[fname] = (r.stderr or r.stdout or "").strip()[-160:]
+            reasons[fname] = group_reason
+        collect_gate_archive(task_id, f"{lang}_project_gate", r)
         dropped.extend(files)
         for fname in files:
             (ws / fname).unlink(missing_ok=True)
@@ -2350,5 +2377,5 @@ def collect_gate_files(runner, container, conn, task_id: int, ws: Path) -> list[
                        ["sh", "-c", "rm -f " + " ".join(f"/work/{f}" for f in files)],
                        timeout_s=30)
         log.warning("collect_gate_files task=%s %s 项目级闸失败，整组废案 %s: %s",
-                    task_id, lang, files, (r.stderr or "")[-200:])
+                    task_id, lang, files, group_reason)
     return dropped, reasons

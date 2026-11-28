@@ -11,6 +11,7 @@ ROOT = Path(__file__).resolve().parent.parent          # 项目根目录
 DATA_DIR = ROOT / "data"
 DB_PATH = DATA_DIR / "test_agent.db"                   # 第 5 层数据库
 SCHEMA_PATH = ROOT / "docs" / "layer5-data-schema.sql"  # 建库脚本（22 张表）
+COLLECT_GATE_FAIL_DIR = DATA_DIR / "reports" / "collect_gate_fail"  # 顺延收集闸废案完整输出留档（0'' 取证缺口）
 
 # —— L4 执行镜像（与 docker/ 下 Dockerfile 对应；注册表供镜像管理/自动补齐用） ——
 # Python 执行镜像（2026-11-23 请示卡 A：env 可覆盖——BugsInPy 2019 生态格走

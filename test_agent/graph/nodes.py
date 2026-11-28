@@ -1194,10 +1194,17 @@ def make_nodes(deps: GraphDeps) -> dict:
                      + (f"；跳过超限单文件 {len(snap['skipped_files'])} 个"
                         if snap['skipped_files'] else "")]
         msg(state["session_id"], "assistant", "".join(snap_bits))
+        dep = registry.invoke(tid, skills["install_deps"], {
+            "container_name": state["container_name"],
+            "deps_manifest": probe_deps_manifest(state["workspace"],
+                                                 state.get("primary_language"))})
         # 收集闸顺延补跑（2026-11-16 全语言实锤 1178/1204/1138）：单阶段主图 generate
         # 时容器未建（collect_deferred），旧代码只对 two_stage_rebuild 补跑——单阶段
         # 生成物从未过闸 → go build failed 无人拦截 → 0/0 三轮熔断。无条件补跑
         # （生成文件不存在时 collect_gate_files 返回空，零开销）。
+        # A-1（0'' 堵点 2026-11-29）：闸原在 install_deps 之前 → 容器缺 fastapi，
+        # pytest --collect-only 必挂 → 注入用例（test_imported.py）全废案永不执行。
+        # 依赖就绪才闸；废案即删文件+留痕语义不变。顺序由 tests/test_p0p2_collect_gate_fix.py 锁定。
         from ..skills.gen_tests import collect_gate_files
         try:
             dropped, gate_reasons = collect_gate_files(runner, container, conn, tid,
@@ -1209,10 +1216,6 @@ def make_nodes(deps: GraphDeps) -> dict:
                                 for f in dropped))
         except Exception as e:      # noqa: BLE001 —— 闸失败不引入新失败面（run 轮归因兜底）
             log.warning("顺延收集闸跳过（%s: %s）", type(e).__name__, e)
-        dep = registry.invoke(tid, skills["install_deps"], {
-            "container_name": state["container_name"],
-            "deps_manifest": probe_deps_manifest(state["workspace"],
-                                                 state.get("primary_language"))})
         # 构建缓存预热（2026-11-15 卡 4）：首轮把 go/java 依赖树拉进持久缓存（900s
         # fail-open）——二轮起 fresh 重建也命中缓存，冷下载 600s 超时家族根治。
         try:
