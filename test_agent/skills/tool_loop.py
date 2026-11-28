@@ -86,12 +86,47 @@ _IDENT_STOP = {"the", "and", "for", "with", "this", "that", "should", "then",
                "ensure", "verify", "补充", "覆盖", "测试", "验证"}
 
 
+def _has_concrete_symbol(text: str) -> bool:
+    """文本里是否抽得到具体符号（AL-5 启发式：路径形/带下划线/带数字，或
+    ≥3 字符且不在泛指黑名单/英文填充词表中的标识符）。"""
+    for m in _IDENT_RE.findall(text):
+        token = m.lower().strip("./-_")
+        if not token or token in _GENERIC_BANNED or token in _IDENT_STOP:
+            continue
+        # 路径形（calc.js / src/x）或带下划线/带数字=具体符号
+        if "." in m or "/" in m or "_" in m or any(ch.isdigit() for ch in m):
+            return True
+        if len(token) >= 3:
+            return True
+    return False
+
+
+def _strategy_gate_relevant(strat: dict) -> bool:
+    """AL-5 泛指闸触发条件：priorities 非空恒触发；旗标开且 hypotheses 非空
+    （§14.1 假设单形态）同触发。旗标关=假设单形态不触发（行为逐字节不变）。"""
+    if strat.get("priorities"):
+        return True
+    return bool(config.HYPOTHESIS_SHEET_ENABLED and strat.get("hypotheses"))
+
+
 def _strategy_is_generic(strategy: dict | None) -> bool:
     """策略是否全是泛指目标（设计 §1.1"具体"判定的机器闸）。
     具体=优先项的 why/feedback/targets 里抽到至少一个标识符（字母开头、长度 ≥3、
     去语言关键字/英文填充词）或路径/带下划线/带数字形符号；`.`、`./...`、`tests`、
-    单独项目名不算。全部优先项都抽不到=泛指。无策略/无优先项=泛指。"""
-    if not isinstance(strategy, dict) or not (strategy.get("priorities") or []):
+    单独项目名不算。全部优先项都抽不到=泛指。无策略/无优先项=泛指。
+    §14.1（2026-11-29）假设单形态：hypotheses 非空时逐条校验 target——四元组缺一
+    不可，任一假设无具体靶点符号=泛指打回；靶点具体性沿用同一启发式。"""
+    if not isinstance(strategy, dict):
+        return True
+    hyps = strategy.get("hypotheses") or []
+    if hyps:
+        for h in hyps:
+            if not isinstance(h, dict) or not str(h.get("target") or "").strip():
+                return True
+            if not _has_concrete_symbol(str(h["target"]).strip()):
+                return True
+        return False
+    if not (strategy.get("priorities") or []):
         return True
     for p in strategy["priorities"]:
         texts = [str(p.get("why") or "")]
@@ -99,16 +134,8 @@ def _strategy_is_generic(strategy: dict | None) -> bool:
         if isinstance(ah, dict):
             texts.append(str(ah.get("feedback") or ""))
             texts.append(" ".join(str(t) for t in (ah.get("targets") or [])))
-        blob = " ".join(texts)
-        for m in _IDENT_RE.findall(blob):
-            token = m.lower().strip("./-_")
-            if not token or token in _GENERIC_BANNED or token in _IDENT_STOP:
-                continue
-            # 路径形（calc.js / src/x）或带下划线/带数字=具体符号
-            if "." in m or "/" in m or "_" in m or any(ch.isdigit() for ch in m):
-                return False
-            if len(token) >= 3:
-                return False
+        if _has_concrete_symbol(" ".join(texts)):
+            return False
     return True
 
 
@@ -316,7 +343,7 @@ def run_tool_loop(deps, ctx: TaskCtx, goal: str, mode: str, budget: dict,
             # 路径，不拦——缺产物另有 finish 引导与 S-K1 口径管）。
             if mode == "strategy" and "strategy" in action:
                 strat = action.get("strategy") or {}
-                if strat.get("priorities") and _strategy_is_generic(strat):
+                if _strategy_gate_relevant(strat) and _strategy_is_generic(strat):
                     if not generic_retried:
                         generic_retried = True
                         _ledger_step(ctx, mode=mode, loop_no=loop_no, step_no=step,

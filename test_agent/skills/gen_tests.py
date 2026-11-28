@@ -1890,11 +1890,7 @@ def generate_tests(api_key: str, args: dict, task_id: int, runner) -> str:
     strat = (args.get("agent_strategy") or {})
     gen_targets = (args.get("targets") or [])
     if not gen_targets:
-        for p in (strat.get("priorities") or []):
-            ah = p.get("args_hint") or {}
-            if isinstance(ah, dict) and ah.get("targets"):
-                gen_targets = list(ah["targets"])
-                break
+        gen_targets = strategy_gen_targets(strat)
     if gen_targets:
         log.info("gen_tests task=%s 定向补测目标 %d 项（AL-7）", task_id, len(gen_targets))
     resp = llm.invoke([("system", system_prompt_with_isolation(SYSTEM_PROMPT)),
@@ -2277,6 +2273,21 @@ def rebuild_gen_files_from_db(conn, task_id: int, ws: Path) -> int:
         (Path(ws) / fname).write_text(ast.unparse(tree) + "\n", encoding="utf-8")
         rewritten += 1
     return rewritten
+
+
+def strategy_gen_targets(strat: dict) -> list:
+    """AL-7 目标提取（策略产物→定向补测目标）。
+    §14（2026-11-29）：旗标开且产物为假设单形态 → 取各假设的 target（空靶点跳过）；
+    否则维持 priorities.args_hint.targets 首条命中（行为逐字节不变）。"""
+    if config.HYPOTHESIS_SHEET_ENABLED and (strat.get("hypotheses") or []):
+        return [str(h.get("target") or "").strip()
+                for h in strat["hypotheses"]
+                if str(h.get("target") or "").strip()]
+    for p in (strat.get("priorities") or []):
+        ah = p.get("args_hint") or {}
+        if isinstance(ah, dict) and ah.get("targets"):
+            return list(ah["targets"])
+    return []
 
 
 def collect_gate_archive(task_id: int, label: str, r) -> None:

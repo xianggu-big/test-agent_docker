@@ -555,7 +555,7 @@ def _endpoint_gap_section(endpoint_gaps: list[str] | None) -> str:
 #   明令禁止泛指目标（./...、tests、单独项目名）；diagnose 补收尾示例（证据引用
 #   指向失败摘要编号）与两条纪律（摘要够用直接收尾/证据不足才给 low）。
 #   配套机器闸 _strategy_is_generic 在 tool_loop（泛指重试一次+strategy_valid 标记）。
-AGENT_LOOP_PROMPT_VERSION = "v3"
+AGENT_LOOP_PROMPT_VERSION = "v4" if config.HYPOTHESIS_SHEET_ENABLED else "v3"
 
 AGENT_DECIDE_SYSTEM = """你是测试 Agent 的决策器。你只能输出一个 JSON 对象，两种形态之一。
 
@@ -598,6 +598,31 @@ AGENT_STRATEGY_FINISH_EXAMPLE = """
                   "targets": ["src/calc.js"]}}],
   "evidence_plan": ["这三条边界用例的执行结果"], "fallback": "生成失败就人工审查 clamp 并报告缺口"}}"""
 
+# v4（提案 §14.1，2026-11-29，旗标 MTA_HYPOTHESIS 开才生效）：假设单形态收尾——
+# 四元组 {id,target,input_construction,expected,basis} 缺一不可；basis∈{需求明示,文档,惯例}，
+# 惯例依据的假设不进缺陷判定（只进争议区）。
+AGENT_STRATEGY_FINISH_EXAMPLE_V4 = """
+
+## 最小 finish 示例（strategy 模式·假设单形态——照这个结构写）
+## 硬规则：每条假设四元组缺一不可；target 必须点名具体符号（文件::函数/端点），
+## 禁止 "."、"./..."、"tests"、单独项目名这类泛指靶点；
+## basis 只允许「需求明示」「文档」「惯例」三值——惯例依据的假设不进缺陷判定。
+{"action": "finish",
+ "summary": "读了 booking.py 第 3-10 行：validate_duration 校验 1~4 小时闭区间。缺口：区间端点 4/5 的行为、相邻预订冲突边界没测。",
+ "strategy": {"hypotheses": [
+   {"id": "H1", "target": "booking.py::validate_duration",
+    "input_construction": "预订时长取 4（区间右端点）与 5（区间外第一个值）各发一单",
+    "expected": "时长 4 应成功（201）；时长 5 应拒绝（400）",
+    "basis": "需求明示"}],
+  "evidence_plan": ["两条端点假设的执行结果"], "fallback": "生成失败就人工审查 validate_duration 并报告缺口"}}"""
+
+AGENT_STRATEGY_FINISH_KEY_V4 = (
+    '，并附 "strategy": {"hypotheses": [{"id": "H1", "target": "文件::函数或端点", '
+    '"input_construction": "输入怎么构造", "expected": "预期结果", '
+    '"basis": "需求明示|文档|惯例"}], "evidence_plan": ["每条假设期望的证据"], '
+    '"fallback": "预算耗尽时的降级路线（一句话）"}——target 必须点名具体符号，'
+    'basis=惯例 的假设不进缺陷判定')
+
 # diagnose 收尾示例（AL-5：证据引用指向失败摘要编号——摘要作为第 0 号证据单列）
 AGENT_DIAGNOSE_FINISH_EXAMPLE = """
 
@@ -639,7 +664,13 @@ AGENT_DIAGNOSE_DISCIPLINE = """
 def build_agent_decide_system(mode: str) -> str:
     """DECIDE 系统提示词：strategy/diagnose 两模式在 finish 形态附不同产物键。
     任务5 v1（2026-11-22）：strategy 模式追加 finish 示例锚定。
-    v3（2026-11-26）：diagnose 模式追加收尾示例（证据引用指向失败摘要）。"""
+    v3（2026-11-26）：diagnose 模式追加收尾示例（证据引用指向失败摘要）。
+    v4（2026-11-29 §14）：旗标开时 strategy 改假设单形态（键+示例整体替换）。"""
+    if mode == "strategy" and config.HYPOTHESIS_SHEET_ENABLED:
+        extra = AGENT_STRATEGY_FINISH_KEY_V4
+        text = AGENT_DECIDE_SYSTEM.replace("{mode_extra_key}", extra)
+        text += AGENT_STRATEGY_FINISH_EXAMPLE_V4
+        return text
     extra = (AGENT_STRATEGY_FINISH_KEY if mode == "strategy"
              else AGENT_DIAGNOSE_FINISH_KEY)
     text = AGENT_DECIDE_SYSTEM.replace("{mode_extra_key}", extra)
@@ -667,9 +698,23 @@ def _gen_targets_section(targets: list | None) -> str:
 def _agent_strategy_section(strategy: dict | None) -> str:
     """strategy 产物注入 plan 提示词（设计稿 §3.7）。无策略=空串，输出逐字节不变
     （_endpoint_gap_section 同款纪律）。信息提供而非行为指令——测试条件仍锚真值清单。
-    AL-6（2026-11-26 设计 F-AL6）：每条优先项加目标行（来自参数提示 targets，截 120 字）。"""
+    AL-6（2026-11-26 设计 F-AL6）：每条优先项加目标行（来自参数提示 targets，截 120 字）。
+    §14（2026-11-29）：旗标开且产物为假设单形态 → 注入"测试假设单"段（四元组逐条），
+    basis=惯例 的假设显式标注只作探索线索不进缺陷判定。"""
     if not strategy:
         return ""
+    if getattr(config, "HYPOTHESIS_SHEET_ENABLED", False) and \
+            (strategy.get("hypotheses") or []):
+        lines = ["\n\n## 测试假设单（Agent 策略节点产出，供参考——预期仍必须锚需求/文档真值；"
+                 "依据=惯例 的假设只作探索线索，不进缺陷判定）"]
+        for h in (strategy.get("hypotheses") or [])[:8]:
+            lines.append(f"- [{h.get('id')}] 靶点 {h.get('target')}｜"
+                         f"输入构造：{h.get('input_construction')}｜"
+                         f"预期：{h.get('expected')}｜依据：{h.get('basis')}")
+        fb = strategy.get("fallback")
+        if fb:
+            lines.append(f"- 降级路线：{fb}")
+        return "\n".join(lines)
     lines = ["\n\n## 测试策略建议（Agent 策略节点产出，供参考——测试条件仍必须锚真值清单）"]
     for p in (strategy.get("priorities") or [])[:5]:
         lines.append(f"- {p.get('order')}. {p.get('capability_id')}：{p.get('why')}")
