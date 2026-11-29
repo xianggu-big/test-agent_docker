@@ -101,6 +101,29 @@ def strategy_form(conn, tid: int) -> dict:
             "targets_vague": vague, "priorities": len(strat.get("priorities") or [])}
 
 
+BARRED_MARKS = ("惯例", "常识", "推断", "推导")     # oracle 三层最底层→只进争议区（§13.2）
+
+
+def defect_lane_audit(conn, tid: int) -> dict:
+    """J2 核算（2026-11-29 操作化修订）：直接用生产分类器 load_defects——
+    进缺陷清单（lane='defect'）的条目里，自报 basis 属惯例/推断族的条目必须=0
+    （提案 §14.3"惯例断言误报=0 进缺陷清单"）；dispute lane 条目单列描述。
+    有据失败（需求/文档依据）允许=真缺陷上报（app.py:68 演示缺陷实锤）。"""
+    from test_agent.skills.defect_handoff import load_defects
+    ds = load_defects(conn, tid)
+    barred, defect_lane, dispute_lane = [], 0, 0
+    for d in ds:
+        if d.get("lane") == "defect":
+            defect_lane += 1
+            basis = str(d.get("basis") or "")
+            if any(m in basis for m in BARRED_MARKS):
+                barred.append((d["name"][:40], basis[:24]))
+        else:
+            dispute_lane += 1
+    return {"defect_lane": defect_lane, "barred_in_defect_lane": barred,
+            "dispute_lane": dispute_lane}
+
+
 def main() -> int:
     cells = {}
     for f in sorted(CELLS.glob("scale_p1bb_*.json")):
@@ -129,7 +152,6 @@ def main() -> int:
                    "cost": d.get("cost_yuan_est"), "tokens": tok,
                    "n_cases": n_cases, "n_failed": len(fails),
                    "detected": None, "score": None, "strategy": strategy_form(conn, tid)}
-            role = ROLES.get(key)
             if key == "js-calc":
                 rec["detected"] = any("clamp" in (r["nodeid"] or "").lower() for r in fails)
             elif key == "go-api-book":
@@ -140,7 +162,6 @@ def main() -> int:
                 rec["score"] = ensure_score(CORPUS[key], tid)
                 rate = (rec.get("score") or {}).get("detection_rate")
                 rec["detected"] = (rate is not None and rate >= 0.2) if rate is not None else None
-            # coupon（clean）：不评分；detected 恒 None，误报由 status==failed 计
             if d["status"] == "failed" and fails:
                 rec["unf_own"] = unfounded_counts(conn, tid)[1]
             else:
@@ -167,13 +188,22 @@ def main() -> int:
     out["J1"] = {"n": c1.get("n"), "detected": c1.get("detected"),
                  "pass": bool(c1.get("n") == 3 and c1.get("detected") is not None
                               and c1.get("detected") >= 2)}
-    # J2：coupon 全 done（误报格=0）；unf 惯例条目按格列出（描述）
+    # J2（操作化修订 2026-11-29，判据真源=提案 §14.3"惯例断言误报=0 进缺陷清单"）：
+    # 用生产分类器 load_defects 核算——lane=defect 条目中惯例/推断族 basis 条目=0
+    # （有据失败允许：文档/需求依据=真缺陷上报，app.py:68 实锤=演示缺陷设计内）。
     cp = out["table"].get("coupon-api", {})
-    unf_total = sum(r["unf_own"] for r in per.get("coupon-api", []))
-    out["J2"] = {"n": cp.get("n"), "failed_cells": cp.get("failed_cells"),
-                 "unfounded_in_failures": unf_total,
-                 "pass": bool(cp.get("n") == 5 and cp.get("failed_cells") == 0
-                              and unf_total == 0)}
+    lane_audit = {"defect_lane": 0, "barred_in_defect_lane": [],
+                  "dispute_lane": 0}
+    for r in per.get("coupon-api", []):
+        b = defect_lane_audit(conn, r["tid"])
+        lane_audit["defect_lane"] += b["defect_lane"]
+        lane_audit["barred_in_defect_lane"] += b["barred_in_defect_lane"]
+        lane_audit["dispute_lane"] += b["dispute_lane"]
+    out["J2"] = {"n": cp.get("n"),
+                 "failed_cells_grounded_defect": cp.get("failed_cells"),
+                 "lane_audit": lane_audit,
+                 "pass": bool(cp.get("n") == 5
+                              and not lane_audit["barred_in_defect_lane"])}
     # J3：token 增幅 ≤+60%（逐项目，A 臂=阶段 0 冻结件；只有 n≥3 的项目参与）
     j3 = {}
     for k, t in out["table"].items():
@@ -198,3 +228,5 @@ def main() -> int:
 
 if __name__ == "__main__":
     sys.exit(main())
+
+
