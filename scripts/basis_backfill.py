@@ -10,6 +10,7 @@
   --rollback       把 applied 行按 before 反向 UPDATE，status='rolled_back'（演练库用）
 
 安全：--db 默认副本 data/test_agent_copy_d4.db；路径解析为生产库 data/test_agent.db 且无 --i-know-this-is-prod → 退出 2。
+副本库：Copy-Item 生产库后直接可用——_conn 对非生产库走 store/db._migrate 幂等补 basis_backfill_log（不手写 ALTER）；生产库不隐式改 schema。
 用法： D:\\Users\\xianggu\\anaconda3\\python.exe -I scripts/basis_backfill.py --self-check
 """
 from __future__ import annotations
@@ -51,11 +52,26 @@ def _guard(db: Path, i_know: bool) -> Path | None:
     return None if (same and not i_know) else _resolve(db)
 
 
-def _conn(db: Path) -> sqlite3.Connection:
+def _conn(db: Path, *, migrate: bool = True) -> sqlite3.Connection:
     conn = sqlite3.connect(f"file:{db.as_posix()}?mode=rw", uri=True)
     conn.row_factory = sqlite3.Row
     conn.execute("PRAGMA busy_timeout = 15000")
+    if migrate:
+        # 副本库是生产库原样复制：生产库只读、从未迁移，缺 basis_backfill_log（2026-11-30 复核轮实锤：
+        # Copy-Item 后直接 --self-check → no such table 退出 1）。走 store/db._migrate 幂等补表/索引
+        # （schema IF NOT EXISTS，DDL 单一真源，不手写 ALTER）。生产库不在此隐式改 schema——即使带
+        # --i-know-this-is-prod 也只 migrate=False，缺表就如实报错。
+        from test_agent.store import db as _db
+        _db._migrate(conn)
+        conn.commit()
     return conn
+
+
+def _is_prod(db: Path) -> bool:
+    try:
+        return os.path.normcase(str(_resolve(db).resolve())) == os.path.normcase(str(PROD_DB.resolve()))
+    except OSError:
+        return False
 
 
 def load_cells(tags: set[str] | None = None) -> list[dict]:
@@ -303,7 +319,7 @@ def main() -> int:
         print(f"[停] 库不存在：{db}（先复制生产库为副本：Copy-Item data/test_agent.db data/test_agent_copy_d4.db）")
         return 2
     tags = {t.strip() for t in args.tags.split(",") if t.strip()} or None
-    conn = _conn(db)
+    conn = _conn(db, migrate=not _is_prod(db))
     try:
         out: dict = {"db": str(db), "generated_at": __import__("datetime").datetime.now().isoformat(timespec="seconds")}
         rc = 0

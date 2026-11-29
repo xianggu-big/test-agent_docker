@@ -200,6 +200,34 @@ def test_驱动器_默认db是副本():
     assert m.COPY_DB.resolve() != m.PROD_DB.resolve()
 
 
+def test_驱动器_干净副本打开即补留痕表_生产库口径不动schema(tmp_path):
+    """复核轮实锤（2026-11-30）：Copy-Item 生产库的副本缺 basis_backfill_log（生产库只读、从未迁移），
+    --self-check 第一步就崩 no such table。_conn 默认对非生产库走 store/db._migrate 幂等补表+索引
+    （schema IF NOT EXISTS，不手写 ALTER）；migrate=False（生产库口径）不碰 schema。"""
+    from test_agent.store import db
+    p = tmp_path / "copy.db"
+    db.init_db(p)
+    c = sqlite3.connect(p)
+    c.execute("DROP TABLE basis_backfill_log")            # 模拟生产库原样复制（无第 45 张表）
+    c.commit()
+    c.close()
+    m = _load_script()
+    assert m._is_prod(p) is False and m._is_prod(m.PROD_DB) is True and m._is_prod(m.COPY_DB) is False
+    conn = m._conn(p)                                      # 默认 migrate=True
+    names = {r[0] for r in conn.execute(
+        "SELECT name FROM sqlite_master WHERE type IN ('table','index')")}
+    conn.close()
+    assert {"basis_backfill_log", "idx_basis_backfill_task"} <= names
+    c = sqlite3.connect(p)
+    c.execute("DROP TABLE basis_backfill_log")
+    c.commit()
+    c.close()
+    conn = m._conn(p, migrate=False)                      # 生产库口径：不隐式改 schema
+    names = {r[0] for r in conn.execute("SELECT name FROM sqlite_master WHERE type='table'")}
+    conn.close()
+    assert "basis_backfill_log" not in names
+
+
 def test_audit_task_定位到条且最新版本胜出(tmp_path):
     from test_agent.store import db
     p = tmp_path / "t.db"
