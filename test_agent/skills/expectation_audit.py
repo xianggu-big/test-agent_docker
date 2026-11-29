@@ -16,7 +16,11 @@ import re
 
 from .case_results import normalize_case_name
 
-UNFOUNDED_BASIS = ("常识", "模型推断", "推断", "约定", "惯常")
+UNFOUNDED_BASIS = ("常识", "模型推断", "推断", "约定", "惯常", "惯例")
+# 2026-11-30 阶段 2：补收"惯例"——oracle 三层（提案 §13.2）明写"惯例→只进争议区"，
+# 旧表漏收属实现与设计不符（1''-ext J2-ext 实锤：惯例类断言可进缺陷清单）。
+# 注意"源码推导"**不**一刀切收进来：库里实测会连带埋掉 corpus-001 真缺陷检出
+# （期望"64→False"那类标签写成源码推导但实为需求对齐），正确解法是子句级对齐（另卡）。
 
 
 def _req_supports(expected: str, req_text: str) -> bool:
