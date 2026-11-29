@@ -14,6 +14,7 @@ from __future__ import annotations
 import json
 import re
 
+from .. import config
 from .case_results import normalize_case_name
 
 UNFOUNDED_BASIS = ("常识", "模型推断", "推断", "约定", "惯常", "惯例")
@@ -29,6 +30,8 @@ def _req_supports(expected: str, req_text: str) -> bool:
     原文的对齐信号数 ≥2 才算可溯——单主题词命中是惯例断言的伪装（阶段 0 H2 实锤：
     coupon 误报 0→3/5 全是惯例断言，单信号"可溯"会放走误报）。不用 2-gram——
     主题词与通用词（"返回""应"）会假阳性。取舍仍是宁漏判不误判。"""
+    if config.BASIS_CLAUSE_ENABLED:            # 阶段 2·D2 子句级对齐（默认关：下面原函数体一字不动）
+        return _req_supports_clause(expected, req_text)
     exp = expected or ""
     req_low = (req_text or "").lower()
     if not exp.strip() or not req_low.strip():
@@ -46,6 +49,87 @@ def _req_supports(expected: str, req_text: str) -> bool:
                 signals += 1
                 break
     return signals >= 2
+
+
+# ---- 阶段 2·D2 子句级对齐（MTA_BASIS_CLAUSE，默认关；docs/设计方案-阶段2扩充-…-20261130.md §6） ----
+# 整段核验的失灵形态（1''-ext J2-ext）：多子句期望里一条争议子句蹭到其它子句的对齐信号，被集体"洗白"。
+# 这里按子句切分，每条含结论的子句单独核验；整条可溯 = 全部含结论子句可溯。
+_CLAUSE_SEPS = frozenset("；;。，,、\n")
+_CLAUSE_OPEN = frozenset("([{（［【")
+_CLAUSE_CLOSE = {")": "(", "]": "[", "}": "{", "）": "（", "］": "［", "】": "【"}
+# 含结论 = 应（排除 响应/对应/相应/适应/反应/供应/感应 里的"应"，"响应体"不是结论）/返回/=/比较词/具体数值（≥2 位数字，三位状态码是其子集）
+_CLAUSE_CONCLUSION_RE = re.compile(
+    r"(?<![响对相适应反供感])应|返回|→|=|≥|≤|≠|>|<|大于|小于|等于|超过|不足|不超过|至少|最多|介于|闭区间|\d{2,}")
+_CLAUSE_NUM_RE = re.compile(r"\d{2,}")          # 数字锚定只认 ≥2 位的具体数值（单个数字太泛，如 1/0/5）
+_WORD_RE = re.compile(r"[A-Za-z_][A-Za-z0-9_]{2,}")
+_CN_RUN_RE = re.compile(r"[\u4e00-\u9fff]{2,}")
+
+
+def _clauses(expected: str) -> list[str]:
+    """按 ；;。，,、换行 切子句；括号内不切（clamp(5,5,5)、（实现 404，记录缺口）保持完整——
+    影响面回放实锤：按逗号硬切会把代码式期望切碎致误伤，tid 2709）。"""
+    out: list[str] = []
+    buf: list[str] = []
+    stack: list[str] = []
+    for ch in expected or "":
+        if ch in _CLAUSE_OPEN:
+            stack.append(ch)
+        elif ch in _CLAUSE_CLOSE and stack and _CLAUSE_CLOSE[ch] == stack[-1]:
+            stack.pop()
+        if ch in _CLAUSE_SEPS and not stack:
+            if buf:
+                out.append("".join(buf).strip())
+                buf = []
+            continue
+        buf.append(ch)
+    if buf:
+        out.append("".join(buf).strip())
+    return [c for c in out if c]
+
+
+def _clause_has_conclusion(cl: str) -> bool:
+    """含结论的子句才核验（"见各点预期"这类无结论片段不单独判）。"""
+    return bool(_CLAUSE_CONCLUSION_RE.search(cl or ""))
+
+
+def _word_signals(text: str, req_text: str, req_low: str) -> int:
+    """词锚：英文标识符（≥3 字母）或中文 4-gram 命中需求原文的信号数（与原函数同两族）。"""
+    n = 0
+    for tok in _WORD_RE.findall(text):
+        if tok.lower() in req_low:
+            n += 1
+    for tok in _CN_RUN_RE.findall(text):
+        for i in range(len(tok) - 3):
+            if tok[i:i + 4] in req_text:
+                n += 1
+                break
+    return n
+
+
+def _req_supports_clause(expected: str, req_text: str) -> bool:
+    """子句级需求可追溯性（D2）：
+    - 含数字的子句按数字锚定：子句里至少一个具体数值（≥2 位）在需求原文中以独立数字出现
+      （排除紧跟"."的大纲编号/小数片段——p0b 大纲需求含"10."，不排除会把"返回上限 10"锚上）；
+    - 不含数字的子句按词锚：英文标识符或中文 4-gram 命中 ≥1；
+    - 整条可溯 = 全部含结论子句可溯；没有任何含结论子句 → 沿用整段 ≥2 信号的原口径。
+    取舍：状态码是需求明示的契约值，纯状态码子句（"返回 200"）凭数字即可溯；惯例断言
+    （"read_order 按契约 200"）在需求未提该实体时，若需求也未给该状态码则不可溯。"""
+    exp = expected or ""
+    req_text = req_text or ""
+    req_low = req_text.lower()
+    if not exp.strip() or not req_low.strip():
+        return False
+    concl = [c for c in _clauses(exp) if _clause_has_conclusion(c)]
+    if not concl:
+        return _word_signals(exp, req_text, req_low) >= 2
+    for cl in concl:
+        nums = _CLAUSE_NUM_RE.findall(cl)
+        if nums:
+            if not any(re.search(rf"(?<![\d.]){n}(?![\d.])", req_text) for n in nums):
+                return False
+        elif _word_signals(cl, req_text, req_low) < 1:
+            return False
+    return True
 
 
 def _case_index(conn, task_id: int) -> dict[str, tuple[str, str]]:

@@ -76,3 +76,106 @@ def test_校准收紧_单一对齐信号不算可溯(tmp_path):
     assert _req_supports("预约时长必须在 1~4 小时闭区间内", req) is True  # 契约原文含多信号
     # 恰好 1 个对齐信号（仅"预约时长"）→ 不可溯：单主题词是惯例断言的伪装
     assert _req_supports("预约时长不足 1 小时应拒绝", req) is False
+
+
+# ---- 阶段 2·D2 子句级对齐（MTA_BASIS_CLAUSE，默认关；2026-11-30） ----
+_D2_GENERIC_REQ = "测试项目的核心功能：正常输入、边界值、非法输入与错误处理，覆盖主要接口/函数。"
+_D2_COUPON_REQ = ("优惠券 API 需求\n1. 创建优惠券 POST /coupons，成功返回 201 与完整字段\n"
+                  "3. 下单使用优惠券 POST /orders，成功返回 201")      # 故意不给 200/404：read_coupon/read_order 的码需求没说
+_D2_TID2897_LIKE = "create 201、read_coupon 200、order 201；read_order 按契约 200（实现 404，记录缺口）"
+
+
+def _legacy_req_supports(expected: str, req_text: str) -> bool:
+    """旧实现（2026-11-28 整段口径）逐字拷贝——关态对照真源。"""
+    import re
+    exp = expected or ""
+    req_low = (req_text or "").lower()
+    if not exp.strip() or not req_low.strip():
+        return False
+    signals = 0
+    for tok in re.findall(r"[A-Za-z_][A-Za-z0-9_]{2,}", exp):
+        if tok.lower() in req_low:
+            signals += 1
+    for tok in re.findall(r"\d{3}", exp):
+        if tok in req_text:
+            signals += 1
+    for tok in re.findall(r"[\u4e00-\u9fff]{2,}", exp):
+        for i in range(len(tok) - 3):
+            if tok[i:i + 4] in req_text:
+                signals += 1
+                break
+    return signals >= 2
+
+
+def test_D2_多子句蹭词_开态逐条核验判不可溯(monkeypatch):
+    """tid 2897 同型：整段蹭到 create/order/201 ≥2 信号判可溯；子句级逐条核验，read_coupon/read_order
+    子句引用需求未给的 200/404 → 不可溯 → 模型推断类条目落争议区。"""
+    from test_agent import config
+    from test_agent.skills.expectation_audit import (_req_supports, _clauses,
+                                                    _clause_has_conclusion, is_unfounded)
+    assert _req_supports(_D2_TID2897_LIKE, _D2_COUPON_REQ) is True          # 关态：整段蹭词洗白
+    cl = _clauses(_D2_TID2897_LIKE)
+    assert cl == ["create 201", "read_coupon 200", "order 201",
+                  "read_order 按契约 200（实现 404，记录缺口）"]        # 括号内逗号不切
+    assert all(_clause_has_conclusion(c) for c in cl)
+    monkeypatch.setattr(config, "BASIS_CLAUSE_ENABLED", True)
+    assert _req_supports(_D2_TID2897_LIKE, _D2_COUPON_REQ) is False
+    assert is_unfounded("模型推断", _D2_TID2897_LIKE, _D2_COUPON_REQ) is True
+
+
+def test_D2_单子句真缺陷_开态仍可溯(monkeypatch):
+    """单子句契约原文（植入缺陷 D1 的 expected）：开态仍可溯。另记实情：corpus-001 的 39 字泛需求
+    零可锚内容，"64→False" 类期望在旧/新口径下都不可溯——它们留 defect lane 靠的是 basis∉无据集，
+    不是可溯性（scripts/basis_clause_impact.py 单列）。"""
+    from test_agent import config
+    from test_agent.skills.expectation_audit import _req_supports
+    req = ("会议室预约 API：POST /rooms 创建会议室；预约时长必须在 1~4 小时闭区间内"
+           "（否则 400）；同一会议室同一天时段重叠返回 409。")
+    exp = "预约时长必须在 1~4 小时闭区间内"
+    assert _req_supports(exp, req) is True
+    monkeypatch.setattr(config, "BASIS_CLAUSE_ENABLED", True)
+    assert _req_supports(exp, req) is True
+    c001 = "长度 7→False，8→True，63→True，64→True，65→False"
+    monkeypatch.setattr(config, "BASIS_CLAUSE_ENABLED", False)
+    assert _req_supports(c001, _D2_GENERIC_REQ) is False                 # 旧：不可溯
+    monkeypatch.setattr(config, "BASIS_CLAUSE_ENABLED", True)
+    assert _req_supports(c001, _D2_GENERIC_REQ) is False                 # 新：仍不可溯（无回归）
+
+
+def test_D2_数字锚定子句_开态按数字可溯(monkeypatch):
+    """含数字子句按数字锚定：具体数值（≥2 位）以独立数字出现在需求原文 → 该子句可溯（纯状态码子句
+    "返回 400" 凭数字即可溯）；需求没给的数值 → 不可溯；大纲编号 "10." 不算锚；括号内不切。"""
+    from test_agent import config
+    from test_agent.skills.expectation_audit import _req_supports, _clauses
+    req = ("会议室预约 API：POST /rooms 创建会议室；预约时长必须在 1~4 小时闭区间内"
+           "（否则 400）；同一会议室同一天时段重叠返回 409。")
+    monkeypatch.setattr(config, "BASIS_CLAUSE_ENABLED", True)
+    assert _req_supports("预约时长 5 小时应返回 400", req) is True        # 数字 400 锚定 + 词锚
+    assert _req_supports("返回 400，响应体含 error 字段", req) is True    # 纯状态码子句凭数字即可溯
+    assert _req_supports("预约时长 5 小时应返回 422", req) is False       # 需求没给 422 → 不可溯
+    assert _req_supports("返回上限 10", "1. 典型输入\n10. 每条断言写明预期来源") is False   # 大纲编号不算锚
+    assert _clauses("clamp(5,5,5) 返回 5（闭区间单点）；clamp(-7,-10,-5) 返回 -7（区间内部）") == \
+        ["clamp(5,5,5) 返回 5（闭区间单点）", "clamp(-7,-10,-5) 返回 -7（区间内部）"]
+
+def test_D2_关态走原函数_输出与旧实现逐字相同(monkeypatch):
+    """关态：_req_supports 不进子句分支（分流函数被替换成抛错也不触发），返回值与旧实现拷贝逐字相同。"""
+    from test_agent import config
+    from test_agent.skills import expectation_audit as ea
+    monkeypatch.delenv("MTA_BASIS_CLAUSE", raising=False)
+    assert config.BASIS_CLAUSE_ENABLED is False
+    table = [
+        (_D2_TID2897_LIKE, _D2_COUPON_REQ), (_D2_TID2897_LIKE, _D2_GENERIC_REQ),
+        ("长度 7→False，8→True，63→True，64→True，65→False", _D2_GENERIC_REQ),
+        ("预约时长必须在 1~4 小时闭区间内", "会议室预约 API：预约时长必须在 1~4 小时闭区间内。"),
+        ("预约时长不足 1 小时应拒绝", "会议室预约 API：预约时长必须在 1~4 小时闭区间内。"),
+        ("空 name 应被拒绝且不落库", "会议室预约 API：POST /rooms 创建会议室；预约时长 1~4 小时（否则 400）"),
+        ("", "需求"), ("expected", ""), ("见各点预期", _D2_GENERIC_REQ),
+    ]
+    monkeypatch.setattr(config, "BASIS_CLAUSE_ENABLED", False)
+    monkeypatch.setattr(ea, "_req_supports_clause",
+                        lambda *a, **k: (_ for _ in ()).throw(AssertionError("关态不得进子句分支")))
+    for exp, req in table:
+        assert ea._req_supports(exp, req) is _legacy_req_supports(exp, req), (exp, req)
+    monkeypatch.undo()                                                     # 撤回抛错桩与关态属性
+    monkeypatch.setattr(config, "BASIS_CLAUSE_ENABLED", True)
+    assert ea._req_supports(_D2_TID2897_LIKE, _D2_COUPON_REQ) is False   # 开态走新函数
