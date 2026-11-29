@@ -110,10 +110,12 @@ def make_agent_nodes(deps):
         strategy = (result.get("payload") or {}).get("strategy") or {}
         grants = [m["id"] for m in capability_menu(ctx)]
         n_pri = len(strategy.get("priorities") or [])
+        n_hyp = len(strategy.get("hypotheses") or [])   # §14 假设单形态（1'' 卡 §6 留痕）
         _msg(conn, state["session_id"],
              f"[strategy] 决策循环 {result.get('stop')}（{result.get('steps')} 步）"
-             f"——策略 {n_pri} 项优先级"
-             + ("，plan 将参考（测试条件仍锚真值清单）" if n_pri else "（无有效策略，按默认路线走）"))
+             + (f"——假设单 {n_hyp} 条" if n_hyp else f"——策略 {n_pri} 项优先级")
+             + ("，plan 将参考（测试条件仍锚真值清单）" if (n_pri or n_hyp)
+                else "（无有效策略，按默认路线走）"))
         out = {"agent_loop_enabled": True,
                "agent_strategy": strategy,
                "agent_steps": result.get("steps", 0),
