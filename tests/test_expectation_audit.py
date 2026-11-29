@@ -123,10 +123,8 @@ def test_D2_多子句蹭词_开态逐条核验判不可溯(monkeypatch):
     assert is_unfounded("模型推断", _D2_TID2897_LIKE, _D2_COUPON_REQ) is True
 
 
-def test_D2_单子句真缺陷_开态仍可溯(monkeypatch):
-    """单子句契约原文（植入缺陷 D1 的 expected）：开态仍可溯。另记实情：corpus-001 的 39 字泛需求
-    零可锚内容，"64→False" 类期望在旧/新口径下都不可溯——它们留 defect lane 靠的是 basis∉无据集，
-    不是可溯性（scripts/basis_clause_impact.py 单列）。"""
+def test_D2_单子句契约原文_开态仍可溯(monkeypatch):
+    """正例：单子句契约原文（植入缺陷 D1 的 expected）词锚命中 → 开态仍可溯。"""
     from test_agent import config
     from test_agent.skills.expectation_audit import _req_supports
     req = ("会议室预约 API：POST /rooms 创建会议室；预约时长必须在 1~4 小时闭区间内"
@@ -135,6 +133,15 @@ def test_D2_单子句真缺陷_开态仍可溯(monkeypatch):
     assert _req_supports(exp, req) is True
     monkeypatch.setattr(config, "BASIS_CLAUSE_ENABLED", True)
     assert _req_supports(exp, req) is True
+
+
+def test_D2_corpus001泛需求_新旧口径皆不可溯_无回归(monkeypatch):
+    """实情锁（不是正例）：corpus-001 的 39 字泛需求零可锚内容，"64→False" 类期望在旧/新口径下**都不可溯**
+    ——它们留 defect lane 靠的是 basis∉无据集（源码推导），不是可溯性。任务书验收"corpus-001 真缺陷条目
+    全部仍可溯"字面在此样本上不成立（回放 0/20），口径待用户裁定；本测试只锁"新口径无回归"。
+    读数见 scripts/basis_clause_impact.py → verdict.corpus001_traceable_literal。"""
+    from test_agent import config
+    from test_agent.skills.expectation_audit import _req_supports
     c001 = "长度 7→False，8→True，63→True，64→True，65→False"
     monkeypatch.setattr(config, "BASIS_CLAUSE_ENABLED", False)
     assert _req_supports(c001, _D2_GENERIC_REQ) is False                 # 旧：不可溯
@@ -142,9 +149,9 @@ def test_D2_单子句真缺陷_开态仍可溯(monkeypatch):
     assert _req_supports(c001, _D2_GENERIC_REQ) is False                 # 新：仍不可溯（无回归）
 
 
-def test_D2_数字锚定子句_开态按数字可溯(monkeypatch):
-    """含数字子句按数字锚定：具体数值（≥2 位）以独立数字出现在需求原文 → 该子句可溯（纯状态码子句
-    "返回 400" 凭数字即可溯）；需求没给的数值 → 不可溯；大纲编号 "10." 不算锚；括号内不切。"""
+def test_D2_数字锚定子句_无词锚时凭数字可溯(monkeypatch):
+    """无词锚的含数字子句按数字锚定：具体数值（≥2 位）以独立数字出现在需求原文 → 该子句可溯（纯状态码
+    子句 "返回 400" 凭数字即可溯）；需求没给的数值 → 不可溯；大纲编号 "10." 不算锚；括号内不切。"""
     from test_agent import config
     from test_agent.skills.expectation_audit import _req_supports, _clauses
     req = ("会议室预约 API：POST /rooms 创建会议室；预约时长必须在 1~4 小时闭区间内"
@@ -152,10 +159,32 @@ def test_D2_数字锚定子句_开态按数字可溯(monkeypatch):
     monkeypatch.setattr(config, "BASIS_CLAUSE_ENABLED", True)
     assert _req_supports("预约时长 5 小时应返回 400", req) is True        # 数字 400 锚定 + 词锚
     assert _req_supports("返回 400，响应体含 error 字段", req) is True    # 纯状态码子句凭数字即可溯
-    assert _req_supports("预约时长 5 小时应返回 422", req) is False       # 需求没给 422 → 不可溯
+    assert _req_supports("返回 422", req) is False                        # 无词锚且需求没给 422 → 不可溯
     assert _req_supports("返回上限 10", "1. 典型输入\n10. 每条断言写明预期来源") is False   # 大纲编号不算锚
     assert _clauses("clamp(5,5,5) 返回 5（闭区间单点）；clamp(-7,-10,-5) 返回 -7（区间内部）") == \
         ["clamp(5,5,5) 返回 5（闭区间单点）", "clamp(-7,-10,-5) 返回 -7（区间内部）"]
+
+_D2_JSCALC_REQ = ("验证 src/calc.js 的三个函数：\n1. add(a, b)：两数相加；任一参数非数字时抛 TypeError。\n"
+                  "2. div(a, b)：a 除以 b；b 为 0 时抛 RangeError。\n"
+                  "3. clamp(x, lo, hi)：把 x 限制在闭区间 [lo, hi]——x 小于 lo 返回 lo，x 大于 hi 返回 hi，"
+                  "x 等于 hi 时必须返回 hi 本身。")
+
+
+def test_D2_词锚与数字锚取或_非契约数字不否决(monkeypatch):
+    """2026-11-30 复核实锤的回退锁：子句里的数字常是测试输入/算术过程数而非契约值，按数字一票否决会把
+    词锚命中的检出用例从 defect lane 推到 dispute（回放 t2709 js-calc、t2740 corpus-003 检出名单内用例）。
+    规则：词锚≥1 → 该子句可溯；无词锚时才看数字锚。"""
+    from test_agent import config
+    from test_agent.skills.expectation_audit import _req_supports, is_unfounded
+    monkeypatch.setattr(config, "BASIS_CLAUSE_ENABLED", True)
+    exp = "clamp(5,5,5) 返回 5（闭区间单点）；clamp(-7,-10,-5) 返回 -7（区间内部）"     # t2709 同型
+    assert _req_supports(exp, _D2_JSCALC_REQ) is True          # 词锚 clamp 命中；"10" 不在需求也不否决
+    assert is_unfounded("模型推断", exp, _D2_JSCALC_REQ) is False
+    exp2 = "148（55*3*0.9=148.5 四舍五入为 149？按需求四舍五入到整数）"                   # t2740 同型
+    assert _req_supports(exp2, "会议室预约 API：总价按小时费率×时长计算，四舍五入到整数。") is True
+    # 既无词锚、数字也不在需求 → 仍不可溯（数字锚不是无条件放行）
+    assert _req_supports("首次取消 200 且 status=cancelled", "会议室预约 API：取消预约。") is False
+
 
 def test_D2_关态走原函数_输出与旧实现逐字相同(monkeypatch):
     """关态：_req_supports 不进子句分支（分流函数被替换成抛错也不触发），返回值与旧实现拷贝逐字相同。"""

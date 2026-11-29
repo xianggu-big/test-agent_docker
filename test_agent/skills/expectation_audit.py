@@ -108,12 +108,15 @@ def _word_signals(text: str, req_text: str, req_low: str) -> int:
 
 def _req_supports_clause(expected: str, req_text: str) -> bool:
     """子句级需求可追溯性（D2）：
-    - 含数字的子句按数字锚定：子句里至少一个具体数值（≥2 位）在需求原文中以独立数字出现
-      （排除紧跟"."的大纲编号/小数片段——p0b 大纲需求含"10."，不排除会把"返回上限 10"锚上）；
-    - 不含数字的子句按词锚：英文标识符或中文 4-gram 命中 ≥1；
+    - 子句可溯 = 词锚命中 ≥1（英文标识符或中文 4-gram）**或**数字锚命中（子句里至少一个
+      具体数值（≥2 位）在需求原文中以独立数字出现；排除紧跟"."的大纲编号/小数片段——
+      p0b 大纲需求含"10."，不排除会把"返回上限 10"锚上）；
+    - 数字锚只在子句没有词锚时起决定作用（"或"而非"且"）：2026-11-30 复核实锤，子句里的
+      数字常是测试输入/算术过程数而非契约值（"clamp(-7,-10,-5) 返回 -7"、"148（55*3*0.9…）"），
+      按数字一票否决会把词锚命中的真缺陷检出用例从 defect lane 推到 dispute；
     - 整条可溯 = 全部含结论子句可溯；没有任何含结论子句 → 沿用整段 ≥2 信号的原口径。
-    取舍：状态码是需求明示的契约值，纯状态码子句（"返回 200"）凭数字即可溯；惯例断言
-    （"read_order 按契约 200"）在需求未提该实体时，若需求也未给该状态码则不可溯。"""
+    取舍：状态码是需求明示的契约值，纯状态码子句（"返回 200"）凭数字即可溯；既无词锚、
+    数字也不在需求里的子句不可溯。"""
     exp = expected or ""
     req_text = req_text or ""
     req_low = req_text.lower()
@@ -123,12 +126,11 @@ def _req_supports_clause(expected: str, req_text: str) -> bool:
     if not concl:
         return _word_signals(exp, req_text, req_low) >= 2
     for cl in concl:
+        if _word_signals(cl, req_text, req_low) >= 1:
+            continue                      # 词锚命中 → 该子句可溯，数字不否决
         nums = _CLAUSE_NUM_RE.findall(cl)
-        if nums:
-            if not any(re.search(rf"(?<![\d.]){n}(?![\d.])", req_text) for n in nums):
-                return False
-        elif _word_signals(cl, req_text, req_low) < 1:
-            return False
+        if not any(re.search(rf"(?<![\d.]){n}(?![\d.])", req_text) for n in nums):
+            return False                 # 无词锚：只能靠数字锚（纯状态码子句"返回 400"）
     return True
 
 

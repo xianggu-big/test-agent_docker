@@ -5,7 +5,10 @@
   1. 用例层：test_cases（最新版本）逐条算旧/新 _req_supports 与 is_unfounded → 可溯转移矩阵；
   2. 缺陷清单层：defect_handoff.load_defects（旗标关=旧 lane；旗标开=新 lane）→ lane 转移矩阵、defect lane 条数变化；
   3. 单列 tid 2897（J2-ext 触发格）与 corpus-001 真缺陷条目（g_scores 命中格 ∧ expected 含 "64"/"False"）；
-  4. 验收判定：tid 2897 新版不可溯；corpus-001 真缺陷条目 lane 不减；defect lane 条数变化 ≤±10%。
+  4. 真缺陷零误伤核查（2026-11-30 复核后补）：对**全部** g_scores 命中格，旧 defect lane ∧ 名在检出用例名单
+     的条目，新 lane 必须仍为 defect；无 g_scores 的格（如 js-calc）身份不可核，单列计数；
+  5. 验收判定：tid 2897 新版不可溯（并标旧口径是否本就不可溯＝空洞通过）；corpus-001 真缺陷条目
+     字面可溯数（如实报，新旧口径）与 lane 不减；defect lane 条数变化 ≤±10%；真缺陷零误伤。
 
 用法：
   D:\\Users\\xianggu\\anaconda3\\python.exe -I scripts/basis_clause_impact.py            # 全部格
@@ -80,6 +83,22 @@ def _g_score_hits(f: Path | None) -> dict | None:
     return {"file": f.name, "hit": hit, "tests": tests, "detection_rate": sc.get("detection_rate")}
 
 
+def _clause_diag(expected: str, req_text: str) -> list[dict]:
+    """转移条目的子句级诊断：每条含结论子句的 数字/数字命中/词锚，让 move 证据自含。"""
+    import re
+    from test_agent.skills import expectation_audit as ea
+    req_low = (req_text or "").lower()
+    out = []
+    for cl in ea._clauses(expected or ""):
+        if not ea._clause_has_conclusion(cl):
+            continue
+        nums = ea._CLAUSE_NUM_RE.findall(cl)
+        out.append({"cl": cl[:80], "nums": nums,
+                    "num_hit": [n for n in nums if re.search(rf"(?<![\d.]){n}(?![\d.])", req_text or "")],
+                    "word": ea._word_signals(cl, req_text or "", req_low)})
+    return out
+
+
 def _cases(conn, tid: int) -> list[dict]:
     """任务登记用例（最新版本胜出，同 defect_handoff._load_case_index 口径）。"""
     rows = conn.execute(
@@ -127,6 +146,8 @@ def main() -> int:
     moves: list[dict] = []
     per_tid_2897: list[dict] = []
     corpus001: list[dict] = []
+    g_true: list[dict] = []                   # 全 g_scores 命中格：旧 defect ∧ 名在检出用例名单
+    g_cells: list[dict] = []                  # 逐格 g_scores 可核性
     req_of: dict[int, str] = {}
     cases_of: dict[int, list[dict]] = {}
     for tid in tids:
@@ -138,6 +159,12 @@ def main() -> int:
         cell = next(d for d in cells if d["task_id"] == tid)
         cases = _cases(conn, tid)
         cases_of[tid] = cases
+        gs = _g_score_hits(_g_score_file(cell.get("key") or "", cell.get("tag", ""), tid))
+        gtests = set(gs["tests"]) if gs else set()
+        gc = {"task_id": tid, "tag": cell.get("tag"), "key": cell.get("key"),
+              "g_score": gs["file"] if gs else None, "old_defect": 0, "new_defect": 0,
+              "g_true_old": 0, "g_true_new": 0}
+        g_cells.append(gc)
         for c in cases:
             old = ea._req_supports(c["expected"], req)
             config.BASIS_CLAUSE_ENABLED = True
@@ -164,16 +191,25 @@ def main() -> int:
             lane_tr[(d["lane"], nd["lane"])] += 1
             lb["old_defect"] += d["lane"] == "defect"
             lb["new_defect"] += nd["lane"] == "defect"
+            gc["old_defect"] += d["lane"] == "defect"
+            gc["new_defect"] += nd["lane"] == "defect"
+            if d["lane"] == "defect" and d["name"] in gtests:
+                gc["g_true_old"] += 1
+                gc["g_true_new"] += nd["lane"] == "defect"
+                g_true.append({"task_id": tid, "tag": cell.get("tag"), "key": cell.get("key"),
+                               "g_score": gs["file"], "name": d["name"], "basis": d["basis"],
+                               "lane_old": "defect", "lane_new": nd["lane"],
+                               "expected": (d["expected"] or "")[:160]})
             if d["lane"] != nd["lane"]:
                 moves.append({"task_id": tid, "tag": cell.get("tag"), "key": cell.get("key"), "name": d["name"],
                               "basis": d["basis"], "old": d["lane"], "new": nd["lane"],
+                              "clauses": _clause_diag(d["expected"] or "", req),
                               "expected": (d["expected"] or "")[:160]})
             if tid == 2897:
                 per_tid_2897.append({"task_id": tid, "tag": cell.get("tag"), "name": d["name"], "basis": d["basis"],
                                      "expected": d["expected"], "lane_old": d["lane"], "lane_new": nd["lane"]})
         # ---- 3b. corpus-001 真缺陷条目 ----
         if cell.get("key") == "corpus-001":
-            gs = _g_score_hits(_g_score_file("corpus-001", cell.get("tag", ""), tid))
             if gs and gs["hit"]:
                 for d in old_def:
                     exp = d["expected"] or ""
@@ -201,15 +237,30 @@ def main() -> int:
     c001 = corpus001
     c001_old_def = sum(1 for r in c001 if r["lane_old"] == "defect")
     c001_new_def = sum(1 for r in c001 if r["lane_new"] == "defect")
+    t2897_old_true = sum(1 for r in per_tid_2897 if r["traceable_old"] is True)
+    t2897_new_true = sum(1 for r in per_tid_2897 if r["traceable_new"] is True)
+    g_harmed = [r for r in g_true if r["lane_new"] != "defect"]
+    g_unverifiable = [gc for gc in g_cells if gc["g_score"] is None and gc["old_defect"]]
     verdict = {
-        "tid2897_new_untraceable": all(r["traceable_new"] is False for r in per_tid_2897) and bool(per_tid_2897),
+        "tid2897_new_untraceable": bool(per_tid_2897) and t2897_new_true == 0,
+        "tid2897_old_true": t2897_old_true, "tid2897_new_true": t2897_new_true, "tid2897_n": len(per_tid_2897),
+        "tid2897_hollow_pass": bool(per_tid_2897) and t2897_old_true == 0 and t2897_new_true == 0,
         "tid2897_lane": sorted({f"{r['lane_old']}->{r['lane_new']}" for r in per_tid_2897}),
+        # 任务书字面口径：corpus-001 真缺陷条目"全部仍可溯"——新旧口径下可溯数如实报，不改读
+        "corpus001_traceable_literal": {"old_true": sum(1 for r in c001 if r["traceable_old"]),
+                                        "new_true": sum(1 for r in c001 if r["traceable_new"]), "n": len(c001),
+                                        "pass": bool(c001) and all(r["traceable_new"] is True for r in c001)},
         "corpus001_defect_lane_not_reduced": (c001_new_def >= c001_old_def
                                                and all(r["lane_old"] == r["lane_new"] for r in c001)),
-        "corpus001_traceable_literal": {"old_true": sum(1 for r in c001 if r["traceable_old"]),
-                                        "new_true": sum(1 for r in c001 if r["traceable_new"]), "n": len(c001)},
         "defect_lane_delta_pct": round(delta * 100, 2),
         "defect_lane_within_10pct": abs(delta) <= LANE_TOLERANCE,
+        # 不依赖 g_scores 的硬指标：任何 defect lane 条目被推到 dispute 的条数（真假缺陷一并计）
+        "defect_to_dispute_moves": sum(1 for m in moves if m["old"] == "defect" and m["new"] == "dispute"),
+        "g_true_zero_harm": {"n_cells_with_gs": sum(1 for gc in g_cells if gc["g_score"]),
+                             "n_true_entries": len(g_true), "n_harmed": len(g_harmed),
+                             "pass": len(g_harmed) == 0,
+                             "unverifiable_cells_no_gscores": len(g_unverifiable),
+                             "unverifiable_old_defect_entries": sum(gc["old_defect"] for gc in g_unverifiable)},
     }
     out = {
         "generated_at": __import__("datetime").datetime.now().isoformat(timespec="seconds"),
@@ -227,6 +278,12 @@ def main() -> int:
                                   "traceable_old_true": verdict["corpus001_traceable_literal"]["old_true"],
                                   "traceable_new_true": verdict["corpus001_traceable_literal"]["new_true"],
                                   "in_g_tests": sum(1 for r in c001 if r["in_g_tests"]), "entries": c001},
+        "g_true_zero_harm": {**verdict["g_true_zero_harm"], "harmed": g_harmed,
+                             "unverifiable_cells": g_unverifiable,
+                             "by_key": {k: {"cells": sum(1 for gc in g_cells if gc["key"] == k and gc["g_score"]),
+                                            "true_entries": sum(1 for r in g_true if r["key"] == k),
+                                            "harmed": sum(1 for r in g_harmed if r["key"] == k)}
+                                        for k in sorted({(gc["key"] or "?") for gc in g_cells})}},
         "verdict": verdict,
     }
     print(f"[cells] {len(tids)} 格 / 用例 {n_cases} 条 / 缺陷清单 {sum(lane_tr.values())} 条")
@@ -234,7 +291,10 @@ def main() -> int:
     print(f"[lane] defect {old_def_n} → {new_def_n}（{delta*100:+.2f}%）；转移 {out['lane']['matrix']}")
     for m in moves:
         print(f"   move t{m['task_id']} {m['tag']}/{m['key']} [{m['basis']}] {m['old']}->{m['new']} | {m['name']} | {m['expected'][:100]}")
-    print(f"[tid 2897] 需求 {len(req_of.get(2897, ''))} 字")
+        for d in m["clauses"]:
+            print(f"      nums={d['nums']} num_hit={d['num_hit']} word={d['word']} :: {d['cl']}")
+    print(f"[tid 2897] 需求 {len(req_of.get(2897, ''))} 字 | 可溯 旧 True {t2897_old_true} / 新 True {t2897_new_true} / n {len(per_tid_2897)}"
+          f"{'（空洞通过：旧口径本就全不可溯）' if verdict['tid2897_hollow_pass'] else ''}")
     for r in per_tid_2897:
         print(f"   [{r['basis']}] {r['name']} | 可溯 旧={r['traceable_old']} 新={r['traceable_new']} | lane {r['lane_old']}->{r['lane_new']}")
         print(f"      expected: {(r['expected'] or '')[:120]}")
@@ -242,7 +302,14 @@ def main() -> int:
           f" | defect lane {c001_old_def}->{c001_new_def} | 可溯(字面) 旧 True {verdict['corpus001_traceable_literal']['old_true']} / 新 True {verdict['corpus001_traceable_literal']['new_true']}")
     for r in c001:
         print(f"   t{r['task_id']} {r['tag']} [{r['basis']}] {r['name'][:40]} | 可溯 {r['traceable_old']}->{r['traceable_new']} | lane {r['lane_old']}->{r['lane_new']} | {r['expected'][:70]}")
+    gz = verdict["g_true_zero_harm"]
+    print(f"[真缺陷零误伤·全 g_scores 命中格] 可核格 {gz['n_cells_with_gs']} / 真缺陷条目 {gz['n_true_entries']} / 被推离 defect {gz['n_harmed']}"
+          f" | 无 g_scores 不可核格 {gz['unverifiable_cells_no_gscores']}（旧 defect 条目 {gz['unverifiable_old_defect_entries']}）")
+    print(f"   by_key {json.dumps(out['g_true_zero_harm']['by_key'], ensure_ascii=False)}")
+    for r in g_harmed:
+        print(f"   HARM t{r['task_id']} {r['tag']}/{r['key']} [{r['basis']}] {r['name']} defect->{r['lane_new']} | {r['expected'][:80]}")
     print("[验收判定]", json.dumps(verdict, ensure_ascii=False))
+    print(f"[硬指标] defect→dispute 转移 {verdict['defect_to_dispute_moves']} 条（全 {len(tids)} 格，不依赖 g_scores）")
     if not args.no_out:
         Path(args.out).parent.mkdir(parents=True, exist_ok=True)
         Path(args.out).write_text(json.dumps(out, ensure_ascii=False, indent=1), encoding="utf-8")
