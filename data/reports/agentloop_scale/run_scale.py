@@ -70,15 +70,30 @@ def load_req(baseline: int | None, proj: dict | None = None) -> str:
 
 def arm_loop_enabled(tid: int) -> bool | None:
     """A5b 臂别真源：run 行 config_json.flags.agent_loop_enabled。
-    无 run 行返回 None（如实）。"""
+    无 run 行返回 None（如实）。
+    阶段 2·D5（2026-11-30）：路由格先读 route_json.final——loop/escalated→True（实际开了
+    决策循环），fixed→False（闸 1 判易直通固定流程，即使进程旗标 agent_loop_enabled=1）；
+    无列/空/解析失败回落 flags（旧格兼容）。"""
     conn = sqlite3.connect(f"file:{PROD_DB.as_posix()}?mode=ro", uri=True)
     try:
-        row = conn.execute("SELECT config_json FROM agent_runs WHERE task_id=? "
+        cols = {r[1] for r in conn.execute("PRAGMA table_info(agent_runs)")}
+        sel = "config_json, route_json" if "route_json" in cols else "config_json"
+        row = conn.execute(f"SELECT {sel} FROM agent_runs WHERE task_id=? "
                            "ORDER BY id DESC LIMIT 1", (tid,)).fetchone()
     finally:
         conn.close()
     if row is None or not row[0]:
         return None
+    route_raw = row[1] if len(row) > 1 else None
+    if route_raw:
+        try:
+            final = (json.loads(route_raw) or {}).get("final")
+            if final in ("loop", "escalated"):
+                return True
+            if final == "fixed":
+                return False
+        except (ValueError, TypeError, AttributeError):
+            pass                      # 坏 JSON → 回落 flags
     try:
         flags = (json.loads(row[0]).get("flags") or {})
         return bool(flags.get("agent_loop_enabled"))

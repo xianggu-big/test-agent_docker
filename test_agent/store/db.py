@@ -129,6 +129,7 @@ _MIGRATIONS = {
     "call_edges": {"file": "TEXT", "lineno": "INTEGER"},  # 跨级溯源：老库补函数定义位置
     "test_scripts": {"filename": "TEXT"},        # 两阶段：布考场按审查结论重建生成文件的键
     "llm_calls": {"truncated": "INTEGER NOT NULL DEFAULT 0"},  # 任务卡-H：上下文截断对账闸打标
+    "agent_runs": {"route_json": "TEXT"},  # 阶段 2·D5（2026-11-30）：难度路由决定 {gate1,gate2,final}，驱动器臂真源
 }
 
 

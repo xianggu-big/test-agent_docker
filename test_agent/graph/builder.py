@@ -147,6 +147,14 @@ def _after_evaluate_agent(s: TaskState) -> str:
         return "report"
     if s["verdict"] == "repair_env":
         return "provision"
+    # 阶段 2·D5（MTA_LOOP_ROUTER 默认关=下面三行不进，原逻辑逐字节不变）：
+    #    闸 2 判难且轮次未超 → diagnose（升级：只读诊断+下一轮生成注入）；否则 generate（固定流程补测）
+    if getattr(config, "LOOP_ROUTER_ENABLED", False):
+        g2 = ((s.get("agent_route") or {}).get("gate2") or {})
+        if (g2.get("decision") == "hard"
+                and s.get("round_no", 0) <= config.AGENT_LOOP_DIAG_MAX_ROUNDS):
+            return "diagnose"
+        return "generate"
     if s.get("round_no", 0) <= config.AGENT_LOOP_DIAG_MAX_ROUNDS:
         return "diagnose"
     return "generate"

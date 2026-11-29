@@ -1034,6 +1034,11 @@ def make_nodes(deps: GraphDeps) -> dict:
             idx_doc = ensure_index(tid, Path(state["workspace"]),
                                    [state.get("primary_language", "")] or ["python"])
             hit = match_requirement(idx_doc, state.get("requirement", ""))
+            # 阶段 2·D5（2026-11-30）：命中摘要落 state（闸 1 S2 信号）——366 教训：同时进 out
+            state["index_hit"] = {"kind": hit["kind"], "module": hit.get("module"),
+                                  "confidence": hit.get("confidence"),
+                                  "endpoints_n": hit.get("count")}
+            out["index_hit"] = state["index_hit"]
             if hit["kind"] == "module":
                 closure = dependency_closure(idx_doc, hit["module"], hops=1,
                                              callgraph=idx_doc.get("callgraph"))
@@ -1605,6 +1610,7 @@ def make_nodes(deps: GraphDeps) -> dict:
         tid = state["task_id"]
         set_status(conn, tid, "reporting")
         stdout, stderr = state.get("last_stdout", ""), state.get("last_stderr", "")
+        route_out: dict = {}   # 阶段 2·D5：路由开且首轮非 pass/stop 时填 {"agent_route": ...}
         passed = int(m.group(1)) if (m := re.search(r"(\d+) passed", stdout)) else 0
         failed = int(m.group(1)) if (m := re.search(r"(\d+) failed", stdout)) else 0
         skipped = int(m.group(1)) if (m := re.search(r"(\d+) skipped", stdout)) else 0
@@ -1800,6 +1806,25 @@ def make_nodes(deps: GraphDeps) -> dict:
                 msg(state["session_id"], "assistant",
                     f"[index·L2] 覆盖率急救校验失败（{type(e).__name__}: {str(e)[:80]}），主链路继续")
         round_no = state.get("round_no", 0)
+        # —— 阶段 2·D5 闸 2 复判（MTA_LOOP_ROUTER 默认关）：首轮跑完且非 pass/stop →
+        #    后验判难/易写 state+out（不改 verdict；路由由 builder._after_evaluate_agent 读）——
+        if (getattr(config, "LOOP_ROUTER_ENABLED", False) and round_no == 1
+                and verdict not in ("pass", "stop")):
+            from ..skills.loop_router import gate2
+            try:
+                r2 = gate2(conn, tid, state)
+            except Exception as e:  # noqa: BLE001 —— 闸是旁路，失败不炸评估主链路
+                r2 = {"decision": "easy", "signals": {}, "error": f"{type(e).__name__}: {e}"}
+            state["agent_route"] = {**(state.get("agent_route") or {}), "gate2": r2,
+                                    "final": "escalated" if r2["decision"] == "hard"
+                                    else (state.get("agent_route") or {}).get("final", "loop")}
+            msg(state["session_id"], "assistant",
+                f'[router·gate2] 首轮后验 {r2["decision"]}（{r2.get("reason")}）'
+                f'→ route.final={state["agent_route"]["final"]}')
+            if state.get("run_id") is not None:
+                from ..skills.run_ledger import guarded, set_route
+                guarded(set_route, conn, state["run_id"], state["agent_route"])
+            route_out = {"agent_route": state["agent_route"]}   # D5：跨节点（366）；路由关时键缺
         # P1-③：每轮评估结构化落库（evaluation_rounds，轨迹唯一真源）——此前只写
         # 叙述消息，collect_metrics 靠正则解析散文取轨迹，措辞一变即静默清空。
         # 重跑再进图 round 从 1 重新计：delete-first 以本轮为准（与 plan 同幂等语义）
@@ -1845,7 +1870,8 @@ def make_nodes(deps: GraphDeps) -> dict:
                 "index_l2_rescued": bool(state.get("index_l2_rescued")),
                 "index_endpoint_gaps": state.get("index_endpoint_gaps") or [],
                 "last_stdout": stdout,   # 408 实锤：验证轮 env_blocked 分类需要诊断段，不回传即证据蒸发
-                "fingerprints": state.get("fingerprints", []) + [fp]}
+                "fingerprints": state.get("fingerprints", []) + [fp],
+                **route_out}   # D5：路由关={}（键缺=关态逐字节不变）
 
     # ---------- 7. 报告落库 + 诚实复盘 ----------
     def report(state: TaskState) -> dict:

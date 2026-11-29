@@ -94,6 +94,26 @@ def make_agent_nodes(deps):
 
     def strategy_node(state: dict) -> dict:
         tid = state["task_id"]
+        # —— 阶段 2·D5 闸 1 预判（MTA_LOOP_ROUTER 默认关；零 LLM 纯函数）——
+        #    判易 → 直通固定流程：不调 run_tool_loop（零 token），agent_strategy={} → plan
+        #    提示词与循环关逐字节相同；判难 → 正常跑循环。route 同时进 out（366 教训）+账本。
+        if getattr(config, "LOOP_ROUTER_ENABLED", False):
+            from ..skills.loop_router import gate1
+            from ..skills.run_ledger import guarded, set_route
+            r1 = gate1(state)
+            final = "loop" if r1["decision"] == "hard" else "fixed"
+            route = {"gate1": r1, "final": final}
+            if r1["decision"] == "easy":
+                _msg(conn, state["session_id"],
+                     f"[router·gate1] 判易（{r1.get('reason')}）→ 固定流程直通，不开决策循环")
+                if state.get("run_id") is not None:
+                    guarded(set_route, conn, state["run_id"], route)
+                return {"agent_loop_enabled": False, "agent_strategy": {},
+                        "agent_route": route}   # 366 教训：跨节点键进返回值
+            _msg(conn, state["session_id"],
+                 f"[router·gate1] 判难（{r1.get('reason')}）→ 开决策循环")
+            if state.get("run_id") is not None:
+                guarded(set_route, conn, state["run_id"], route)
         ctx = _make_ctx(deps, state, "strategy")
         budget = {"max_steps": config.AGENT_LOOP_MAX_STEPS,
                   "max_tokens": config.AGENT_LOOP_MAX_TOKENS,
@@ -118,6 +138,8 @@ def make_agent_nodes(deps):
                 else "（无有效策略，按默认路线走）"))
         out = {"agent_loop_enabled": True,
                "agent_strategy": strategy,
+               **({"agent_route": {"gate1": r1, "final": "loop"}}
+                  if getattr(config, "LOOP_ROUTER_ENABLED", False) else {}),   # D5
                "agent_steps": result.get("steps", 0),
                "agent_budget": {**budget, "used_tokens": (result.get("used") or {}).get("tokens", 0),
                                 "used_seconds": (result.get("used") or {}).get("seconds", 0)},

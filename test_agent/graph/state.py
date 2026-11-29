@@ -50,6 +50,7 @@ class TaskState(TypedDict, total=False):
     index_l2_rescued: bool         # L2 覆盖率急救已扩圈过一次（防死循环护栏）
     index_endpoint_gaps: list[str]  # 黑盒出口端点对账缺口（evaluate→generate 定向补测；366 教训）
     index_endpoints: list[dict]    # 索引命中的接口清单（L1 对账用）
+    index_hit: dict                 # 阶段 2·D5：analyze 索引命中摘要 {kind,module,confidence,endpoints_n}（闸 1 S2 信号；必须声明=366 教训）
     stop_reason: str
     static_only: bool        # 分级（Tier3）：主语言无容器执行链路 → plan 后进 static_draft 而非 provision
     two_stage_rebuild: bool  # 阶段二布考场：provision 按 DB 审查结论重写生成用例文件（408 实锤：未声明
@@ -75,6 +76,8 @@ class TaskState(TypedDict, total=False):
     agent_plugin_requests: list[dict]   # 能力缺口申请（阶段 2 写入方；先声明防 schema 二次改动）
     agent_loop_stop: str             # goal_met/budget/no_new_evidence/repeated_action/
                                      # policy_deadlock/hard_error
+    agent_route: dict               # 阶段 2·D5 难度路由：{gate1:{...}, gate2:{...}|缺, final:"loop"|"fixed"|"escalated"}
+                                     # （路由模式专用；旗标关时键恒缺=行为不变；必须声明=366 教训）
     # —— 运行级账本（学院达标 T2，2026-11-25）：start_run 建 run 行后注入 init/会话产物，
     #    report 消费 run_started_ms 算 duration_ms。
     #    必须声明：未声明键被 LangGraph schema 过滤=366/two_stage_rebuild/agent_prompt_version

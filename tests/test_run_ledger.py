@@ -3,6 +3,7 @@
 设计稿 §6（docs/学院达标-任务规划与设计-20261124.md）：账本是旁路——只多写两张表，
 不改提示词、不改图、不改任何现有输出。开关 RUN_LEDGER_ENABLED 默认开（Q1 拍板 2026-11-25）。
 """
+import json
 import sqlite3
 
 import pytest
@@ -29,6 +30,38 @@ def conn(tmp_path):
 def test_init_db_returns_39(tmp_path):
     """守卫同步：37 → 39（agent_runs / agent_steps，学院达标 T2）。"""
     assert db.init_db(tmp_path / "t.db") == 40
+
+
+def test_agent_runs_has_route_json_column(conn):
+    """阶段 2·D5：agent_runs.route_json 走 _MIGRATIONS/ schema（不手写 ALTER）。"""
+    from test_agent.store.db import _MIGRATIONS
+    assert _MIGRATIONS["agent_runs"] == {"route_json": "TEXT"}
+    cols = {r["name"] for r in conn[0].execute("PRAGMA table_info(agent_runs)")}
+    assert "route_json" in cols
+
+
+def test_set_route_roundtrip_and_guarded(conn):
+    """set_route 写 route_json；guarded 在旗标关时零写入（关态逐字节不变）。"""
+    from test_agent.skills import run_ledger as rl
+    c, tid = conn
+    _, rid = rl.start_run(c, tid, kind="single")
+    rl.set_route(c, rid, {"gate1": {"decision": "hard"}, "final": "loop"})
+    row = c.execute("SELECT route_json FROM agent_runs WHERE id=?", (rid,)).fetchone()
+    assert json.loads(row["route_json"]) == {"gate1": {"decision": "hard"}, "final": "loop"}
+    # 第二次写（evaluate 后）覆盖=终态
+    rl.set_route(c, rid, {"gate1": {"decision": "hard"}, "gate2": {"decision": "easy"}, "final": "loop"})
+    assert "gate2" in json.loads(c.execute("SELECT route_json FROM agent_runs WHERE id=?",
+                                           (rid,)).fetchone()["route_json"])
+    _, rid2 = rl.start_run(c, tid, kind="single")
+    monkey = pytest.MonkeyPatch()
+    monkey.setattr(config, "RUN_LEDGER_ENABLED", False)
+    try:
+        rl.guarded(rl.set_route, c, rid2, {"final": "fixed"})
+    finally:
+        monkey.undo()
+    assert c.execute("SELECT route_json FROM agent_runs WHERE id=?", (rid2,)).fetchone()["route_json"] is None
+    # guarded 开态：写失败只 warning 不炸（run_id 不存在也 UPDATE 0 行，不抛）
+    assert rl.guarded(rl.set_route, c, 999999, {"final": "fixed"}) is None
 
 
 def test_taskstate_declares_run_keys():

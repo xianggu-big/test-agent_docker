@@ -45,6 +45,41 @@ def test_flag_on_graph_has_agent_nodes(tmp_path, monkeypatch):
     assert "strategy" not in set(ge.get_graph().nodes), "执行图不进 strategy（设计稿 §3.5）"
 
 
+def test_router_third_state_graph_equals_on(tmp_path, monkeypatch):
+    """阶段 2·D5 第三态锁：MTA_LOOP_ROUTER=1 ∧ MTA_AGENT_LOOP=1 → 节点集合与边集合=开态
+    （路由模式=循环节点常驻编译，节点内按闸直通；设计卡 §4.2）。"""
+    monkeypatch.setattr(config, "AGENT_LOOP_ENABLED", True)
+    monkeypatch.setattr(config, "LOOP_ROUTER_ENABLED", False)
+    g_on = builder.build_graph(_deps(tmp_path, monkeypatch))
+    on_nodes = set(g_on.get_graph().nodes)
+    on_edges = {(e.source, e.target) for e in g_on.get_graph().edges}
+    assert {"strategy", "diagnose"} <= on_nodes
+    monkeypatch.setattr(config, "LOOP_ROUTER_ENABLED", True)
+    g_rt = builder.build_graph(_deps(tmp_path, monkeypatch))
+    assert set(g_rt.get_graph().nodes) == on_nodes
+    assert {(e.source, e.target) for e in g_rt.get_graph().edges} == on_edges
+    ge_on = builder.build_exec_graph(_deps(tmp_path, monkeypatch))
+    ge_rt = builder.build_exec_graph(_deps(tmp_path, monkeypatch))
+    assert set(ge_rt.get_graph().nodes) == set(ge_on.get_graph().nodes)
+    assert {(e.source, e.target) for e in ge_rt.get_graph().edges} == \
+        {(e.source, e.target) for e in ge_on.get_graph().edges}
+
+
+def test_router_off_alone_does_not_add_nodes(tmp_path, monkeypatch):
+    """只开 MTA_LOOP_ROUTER 不开 MTA_AGENT_LOOP → 仍是关态图（路由模式需两旗标同开）。"""
+    monkeypatch.setattr(config, "AGENT_LOOP_ENABLED", False)
+    monkeypatch.setattr(config, "LOOP_ROUTER_ENABLED", True)
+    nodes = set(builder.build_graph(_deps(tmp_path, monkeypatch)).get_graph().nodes)
+    assert "strategy" not in nodes and "diagnose" not in nodes
+
+
+def test_state_has_router_fields():
+    """D5：index_hit（闸 1 S2 信号）与 agent_route 必须声明，否则 LangGraph 过滤=366 教训。"""
+    from test_agent.graph.state import TaskState
+    hints = TaskState.__annotations__
+    assert "index_hit" in hints and "agent_route" in hints
+
+
 def test_state_has_agent_fields():
     """TaskState 九字段声明锁（未声明=LangGraph schema 过滤=366 教训）。"""
     from test_agent.graph.state import TaskState

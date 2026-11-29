@@ -255,6 +255,20 @@ AGENT_LOOP_DIAG_MAX_ROUNDS = int(os.environ.get("MTA_AGENT_LOOP_DIAG_ROUNDS", "2
 # 观察不 finish（策略产物零出现）；observe 类能力 ≤CAP 步后闸拒绝（denied 留痕
 # 提示必须 finish），execute 类不受限；诊断模式不受影响（3 步即全预算）
 AGENT_LOOP_OBSERVE_CAP = int(os.environ.get("MTA_AGENT_LOOP_OBSERVE_CAP", "3") or 3)
+# —— 阶段 2·D5 难度路由闸（2026-11-30 设计方案 §4；默认关=两态图/提示词/库行为逐字节不变）
+# 路由模式 = MTA_LOOP_ROUTER=1 ∧ MTA_AGENT_LOOP=1：节点集合同开态，strategy 入口闸 1 判易→
+# 直通固定流程（零 token），evaluate 首轮闸 2 判难→diagnose。阈值来自 A1 回测
+# （docs/阶段2-D0-难度信号回测-20261130.md §5 进闸结论）。
+# 闸 1 阈值 None = 恒判「难」=退化成全程开循环（宁多开不漏检）：A1 实锤 S1/S3 只能分项目不能
+# 分格（同项目需求逐字相同；难项目 n=1），未达进闸条件。
+# 闸 2 候选 coverage_line>0.985 ∧ n_cases>26.5 → 难：A1 标「方向性」——难格全为 corpus-001、
+# 同批选阈（n=50，准确率 0.98 CI95 [0.94,1.0]）；且经验方向与设计卡 §4.1 原表相反（难格覆盖率≈1.0）。
+# 令 B 预注册 R3/R4 不过则回落 None（闸 2 关）。
+LOOP_ROUTER_ENABLED = _flag("MTA_LOOP_ROUTER", False)
+LOOP_ROUTER_GATE1 = None                         # 闸 1 阈值：None=恒判难
+LOOP_ROUTER_GATE2 = {"coverage_line_gt": 0.985,  # 覆盖率 > 此值
+                     "n_cases_gt": 26.5,         # ∧ 首轮用例数 > 此值 → 难
+                     "directional": True}        # 方向性候选，令 B 验证
 # V4（宏观稿附录 B 对码实锤 nodes.py:1049 l4 误用 L3 开关）：独立 L4 开关，
 # 默认 False=现状逐字节不变（此前 l4 路线随 LEVELS_L3_ENABLED 联动）
 LEVELS_L4_ENABLED = _flag("MTA_LEVELS_L4", False)

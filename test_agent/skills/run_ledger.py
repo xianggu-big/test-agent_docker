@@ -171,6 +171,14 @@ def set_prompt_version(conn, run_id: int, version: str | None) -> None:
     conn.commit()
 
 
+def set_route(conn, run_id: int, route: dict) -> None:
+    """阶段 2·D5：路由决定写回 run 行 ``route_json``（strategy 后与 evaluate 后各写一次，
+    后写覆盖=终态）。调用方走 ``guarded(set_route, conn, run_id, route)``。"""
+    conn.execute("UPDATE agent_runs SET route_json=? WHERE id=?",
+                 (json.dumps(route, ensure_ascii=False, default=str), run_id))
+    conn.commit()
+
+
 def build_run_summary(conn, task_id: int) -> dict:
     """终态快照（§6.1）：重跑 delete-first 会清任务级表，不冻结旧运行无法回放。
 
