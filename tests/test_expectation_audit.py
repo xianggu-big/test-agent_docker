@@ -186,6 +186,29 @@ def test_D2_词锚与数字锚取或_非契约数字不否决(monkeypatch):
     assert _req_supports("首次取消 200 且 status=cancelled", "会议室预约 API：取消预约。") is False
 
 
+_D2_P0B_OUTLINE_REQ = ("测试项目的核心功能：正常输入、边界值、非法输入与错误处理，覆盖主要接口/函数。\n\n"
+                      "参考测试大纲（按项目实际情况取舍适用的条目）：\n2. 数值边界：零、负数、极小、极大、刚好等于上下限、刚好越过上下限；写明上下限是否包含端点。\n"
+                      "10. 每条断言写明预期来自哪里（需求、文档或注释、行业惯例、源码推断）；对实现有疑问时按合理约定写预期。")
+
+
+def test_D2_自述假设的子句不凭词锚可溯(monkeypatch):
+    """2026-11-30 第 2 轮复核实锤（回放 t2759 p0b/js-calc，唯一 dispute→defect 反向转移）：大纲"写明上下限是否
+    包含端点"是对测试者的指令而非规格；用例自述"假设需求未声明时按包含端点处理"却凭 4-gram"包含端点"蹭上词锚 →
+    模型推断类条目被升入 defect lane。规则：自述假设/推断的子句词锚不计，只能靠数字锚。"""
+    from test_agent import config
+    from test_agent.skills import expectation_audit as ea
+    monkeypatch.setattr(config, "BASIS_CLAUSE_ENABLED", True)
+    exp = "按闭区间需求返回 10（端点包含，假设需求未声明时按包含端点处理）"          # t2759 同型
+    assert ea._word_signals(exp, _D2_P0B_OUTLINE_REQ, _D2_P0B_OUTLINE_REQ.lower()) >= 1   # 词锚确实命中
+    assert bool(ea._CLAUSE_ASSUMED_RE.search(exp))
+    assert ea._req_supports(exp, _D2_P0B_OUTLINE_REQ) is False          # 自述假设 → 词锚不计；"10"只是大纲编号不算数字锚
+    assert ea.is_unfounded("模型推断", exp, _D2_P0B_OUTLINE_REQ) is True  # → 回到争议区（与旧 lane 一致）
+    # 数字锚仍是硬证据：需求给出 400 的状态码，自述假设子句凭数字可溯
+    assert ea._req_supports("假设需求未声明空 name 的处理，返回 400", "会议室预约 API：name 为空返回 400。") is True
+    # 非自述假设的子句不受影响（大纲词锚仍算）
+    assert ea._req_supports("刚好等于上下限时返回上下限本身", _D2_P0B_OUTLINE_REQ) is True
+
+
 def test_D2_关态走原函数_输出与旧实现逐字相同(monkeypatch):
     """关态：_req_supports 不进子句分支（分流函数被替换成抛错也不触发），返回值与旧实现拷贝逐字相同。"""
     from test_agent import config

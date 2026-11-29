@@ -8,7 +8,8 @@
   4. 真缺陷零误伤核查（2026-11-30 复核后补）：对**全部** g_scores 命中格，旧 defect lane ∧ 名在检出用例名单
      的条目，新 lane 必须仍为 defect；无 g_scores 的格（如 js-calc）身份不可核，单列计数；
   5. 验收判定：tid 2897 新版不可溯（并标旧口径是否本就不可溯＝空洞通过）；corpus-001 真缺陷条目
-     字面可溯数（如实报，新旧口径）与 lane 不减；defect lane 条数变化 ≤±10%；真缺陷零误伤。
+     字面可溯数（如实报，新旧口径）与 lane 不减；defect lane 条数变化 ≤±10%；真缺陷零误伤；
+     双向转移数（defect→dispute / dispute→defect，后者 2026-11-30 第 2 轮加自述假设排除规则后应为 0）。
 
 用法：
   D:\\Users\\xianggu\\anaconda3\\python.exe -I scripts/basis_clause_impact.py            # 全部格
@@ -95,7 +96,8 @@ def _clause_diag(expected: str, req_text: str) -> list[dict]:
         nums = ea._CLAUSE_NUM_RE.findall(cl)
         out.append({"cl": cl[:80], "nums": nums,
                     "num_hit": [n for n in nums if re.search(rf"(?<![\d.]){n}(?![\d.])", req_text or "")],
-                    "word": ea._word_signals(cl, req_text or "", req_low)})
+                    "word": ea._word_signals(cl, req_text or "", req_low),
+                    "assumed": bool(ea._CLAUSE_ASSUMED_RE.search(cl))})
     return out
 
 
@@ -256,6 +258,8 @@ def main() -> int:
         "defect_lane_within_10pct": abs(delta) <= LANE_TOLERANCE,
         # 不依赖 g_scores 的硬指标：任何 defect lane 条目被推到 dispute 的条数（真假缺陷一并计）
         "defect_to_dispute_moves": sum(1 for m in moves if m["old"] == "defect" and m["new"] == "dispute"),
+        # 反向转移（dispute→defect）：D2 收紧意图下应为 0；2026-11-30 第 2 轮复核实锤 t2759 自述假设子句蹭词锚 → 已加排除规则
+        "dispute_to_defect_moves": sum(1 for m in moves if m["old"] == "dispute" and m["new"] == "defect"),
         "g_true_zero_harm": {"n_cells_with_gs": sum(1 for gc in g_cells if gc["g_score"]),
                              "n_true_entries": len(g_true), "n_harmed": len(g_harmed),
                              "pass": len(g_harmed) == 0,
@@ -292,7 +296,7 @@ def main() -> int:
     for m in moves:
         print(f"   move t{m['task_id']} {m['tag']}/{m['key']} [{m['basis']}] {m['old']}->{m['new']} | {m['name']} | {m['expected'][:100]}")
         for d in m["clauses"]:
-            print(f"      nums={d['nums']} num_hit={d['num_hit']} word={d['word']} :: {d['cl']}")
+            print(f"      nums={d['nums']} num_hit={d['num_hit']} word={d['word']} assumed={d['assumed']} :: {d['cl']}")
     print(f"[tid 2897] 需求 {len(req_of.get(2897, ''))} 字 | 可溯 旧 True {t2897_old_true} / 新 True {t2897_new_true} / n {len(per_tid_2897)}"
           f"{'（空洞通过：旧口径本就全不可溯）' if verdict['tid2897_hollow_pass'] else ''}")
     for r in per_tid_2897:
@@ -309,7 +313,7 @@ def main() -> int:
     for r in g_harmed:
         print(f"   HARM t{r['task_id']} {r['tag']}/{r['key']} [{r['basis']}] {r['name']} defect->{r['lane_new']} | {r['expected'][:80]}")
     print("[验收判定]", json.dumps(verdict, ensure_ascii=False))
-    print(f"[硬指标] defect→dispute 转移 {verdict['defect_to_dispute_moves']} 条（全 {len(tids)} 格，不依赖 g_scores）")
+    print(f"[硬指标] defect→dispute 转移 {verdict['defect_to_dispute_moves']} 条 / dispute→defect 反向转移 {verdict['dispute_to_defect_moves']} 条（全 {len(tids)} 格，不依赖 g_scores）")
     if not args.no_out:
         Path(args.out).parent.mkdir(parents=True, exist_ok=True)
         Path(args.out).write_text(json.dumps(out, ensure_ascii=False, indent=1), encoding="utf-8")

@@ -61,6 +61,10 @@ _CLAUSE_CLOSE = {")": "(", "]": "[", "}": "{", "）": "（", "］": "［", "】"
 _CLAUSE_CONCLUSION_RE = re.compile(
     r"(?<![响对相适应反供感])应|返回|→|=|≥|≤|≠|>|<|大于|小于|等于|超过|不足|不超过|至少|最多|介于|闭区间|\d{2,}")
 _CLAUSE_NUM_RE = re.compile(r"\d{2,}")          # 数字锚定只认 ≥2 位的具体数值（单个数字太泛，如 1/0/5）
+# 自述假设/推断的子句（2026-11-30 第 2 轮修复，回放 t2759 实锤）：大纲"写明上下限是否包含端点"是对测试者的
+# 指令而非规格，用例自述"假设需求未声明时按包含端点处理"却凭 4-gram"包含端点"蹭上词锚 → 模型推断类条目被升入
+# defect lane，方向与 D2 收紧意图相反。规则：子句自述假设 → 词锚不计（数字锚仍算：需求给出的状态码是硬证据）。
+_CLAUSE_ASSUMED_RE = re.compile(r"假设|假定|推测|推断|未声明|未明确|未说明|未给出|未提及")
 _WORD_RE = re.compile(r"[A-Za-z_][A-Za-z0-9_]{2,}")
 _CN_RUN_RE = re.compile(r"[\u4e00-\u9fff]{2,}")
 
@@ -114,6 +118,8 @@ def _req_supports_clause(expected: str, req_text: str) -> bool:
     - 数字锚只在子句没有词锚时起决定作用（"或"而非"且"）：2026-11-30 复核实锤，子句里的
       数字常是测试输入/算术过程数而非契约值（"clamp(-7,-10,-5) 返回 -7"、"148（55*3*0.9…）"），
       按数字一票否决会把词锚命中的真缺陷检出用例从 defect lane 推到 dispute；
+    - 自述假设/推断的子句（含 假设/假定/推测/推断/未声明/未明确…）词锚不计，只能靠数字锚：大纲指令词
+      （"写明上下限是否包含端点"）不是规格，用例自己写明"假设需求未声明"就不能凭蹭词可溯；
     - 整条可溯 = 全部含结论子句可溯；没有任何含结论子句 → 沿用整段 ≥2 信号的原口径。
     取舍：状态码是需求明示的契约值，纯状态码子句（"返回 200"）凭数字即可溯；既无词锚、
     数字也不在需求里的子句不可溯。"""
@@ -126,8 +132,8 @@ def _req_supports_clause(expected: str, req_text: str) -> bool:
     if not concl:
         return _word_signals(exp, req_text, req_low) >= 2
     for cl in concl:
-        if _word_signals(cl, req_text, req_low) >= 1:
-            continue                      # 词锚命中 → 该子句可溯，数字不否决
+        if not _CLAUSE_ASSUMED_RE.search(cl) and _word_signals(cl, req_text, req_low) >= 1:
+            continue                      # 词锚命中（且非自述假设）→ 该子句可溯，数字不否决
         nums = _CLAUSE_NUM_RE.findall(cl)
         if not any(re.search(rf"(?<![\d.]){n}(?![\d.])", req_text) for n in nums):
             return False                 # 无词锚：只能靠数字锚（纯状态码子句"返回 400"）
