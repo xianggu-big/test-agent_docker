@@ -192,6 +192,7 @@ FAKE_NET_ENABLED = _flag("MTA_FAKE_NET", False)
 WORKSPACE_RECYCLE_ENABLED = _flag("MTA_WS_RECYCLE", False)  # B7 工作区回收：启动清扫删终态>14天且有冻结快照的 task_* 工作区（默认关）
 EXPECT_BASIS_AUDIT_ENABLED = _flag("MTA_EXPECT_BASIS_AUDIT", False)  # C7 预期依据审计：product_defect 停判时逐条标依据/需求可溯性，全无据降级「预期存疑待裁决」（默认关）
 BASIS_CLAUSE_ENABLED = _flag("MTA_BASIS_CLAUSE", False)                # 阶段 2·D2 子句级对齐（2026-11-30）：_req_supports 改按子句逐条核验，默认关=原函数体逐字节不变
+BASIS_INHERIT_ENABLED = _flag("MTA_BASIS_INHERIT", False)              # 阶段 2·D1 依据透传（2026-11-30）：命中假设靶点的用例继承假设 basis（只升不降），默认关=cases 一字不动
 GEN_ISOLATION_ENABLED = _flag("MTA_GEN_ISOLATION", False)            # C8 用例隔离纪律：生成提示词加隔离段（自建数据/独立 id/不依赖顺序），默认关
 HYPOTHESIS_SHEET_ENABLED = _flag("MTA_HYPOTHESIS", False)            # 假设单形态（提案 §14，0'' 全过后开工）：策略 agent 产物 priorities→hypotheses
                                                                      # （四元组 id/target/input_construction/expected/basis），finish 示例升 v4、

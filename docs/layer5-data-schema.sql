@@ -128,6 +128,7 @@ CREATE TABLE IF NOT EXISTS test_cases (
   steps          TEXT,                        -- 六要素：操作步骤
   expected       TEXT,                        -- 六要素：预期结果（断言先于执行）
   expected_basis TEXT,                        -- 预期值出处：需求明示/docstring/源码推导/常识（§7 归因证据）
+  basis_source   TEXT,                        -- 阶段 2·D1：依据继承留痕 JSON {kind:inherit,hyp,from,resolved_by}（未继承 NULL）
   enabled        INTEGER NOT NULL DEFAULT 1,
   created_at     TEXT NOT NULL DEFAULT (datetime('now'))
 );

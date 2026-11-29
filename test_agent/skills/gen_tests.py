@@ -1502,6 +1502,190 @@ def _verify_expected_basis(cases: list[dict], requirement: str) -> list[str]:
     return downgraded
 
 
+# ---- 阶段 2·D1 依据透传（MTA_BASIS_INHERIT，默认关；2026-11-30） ----
+# 生成层自报 basis 只有降级路径、没有继承路径：假设单把依据标得很准（35 格 151 条里需求明示
+# 121 / 文档 18 / 惯例 12），生成器在提示词里逐条看得到「依据：」却自己重写，结果 84% 落到
+# 推断/推导（阶段 2 卡 §1②）。本块在 D8 降级之后、落库之前，把命中假设靶点的用例 basis
+# 透传为假设 basis——只升不降；expected/代码/判决一字不动；模板槽位用例跳过（同 D8）。
+# hypothesis_target_tokens / case_hits_hypothesis 是靶点匹配的单一真源（A4 审计器复用）。
+_INHERIT_RANK = {"惯例": 0, "文档": 1, "需求明示": 2}   # 可继承的假设依据；数值=可信度序（保守取小）
+_INHERIT_METHODS = ("DELETE", "PATCH", "POST", "PUT", "GET")
+_HYP_ID_RE = re.compile(r"(?<![A-Za-z0-9])(H\d{1,2})(?![0-9])")
+_PATH_IN_TARGET_RE = re.compile(r"(?<![\w/])((?:/[A-Za-z0-9_:{}\-\*\.\[\]]+)+)")
+_METHOD_IN_TARGET_RE = re.compile(r"(?<![A-Za-z])(DELETE|PATCH|POST|PUT|GET)(?![A-Za-z])")
+_FUNC_IN_TARGET_RE = re.compile(r"\s*([A-Za-z_]\w*)")
+
+
+def hypothesis_target_tokens(target: str) -> dict:
+    """假设靶点解析 → {"file", "func", "path", "method"}（缺项为 None）。
+
+    真机靶点三种形态（35 格假设单实况）：`checker.py::check_length`（文件::函数）、
+    `main.go::setupRouter DELETE /books/:id`（文件::路由函数 + 端点）、裸函数名。
+    含端点路径时只按路径（+方法）匹配——路由函数（setupRouter）每个用例都调，不是判别信息；
+    `GET /books` 形态首词是 HTTP 方法而非函数名。"""
+    t = (target or "").strip()
+    file, rest = t.split("::", 1) if "::" in t else (None, t)
+    pm = _PATH_IN_TARGET_RE.search(rest)
+    path = pm.group(1) if pm else None
+    mm = _METHOD_IN_TARGET_RE.search(t)
+    fm = _FUNC_IN_TARGET_RE.match(rest)
+    func = fm.group(1) if (fm and not path) else None
+    return {"file": file, "func": func, "path": path,
+            "method": mm.group(1) if mm else None}
+
+
+def _path_pattern(path: str) -> re.Pattern:
+    """端点路径 → 用例文本匹配式：`:id`/`{id}` 段视作参数（末段参数可缺，兼容 `"/books/"+id`）；
+    末段字面量后不得接字母数字（/books 不吃 /bookshelf）。"""
+    segs = path.split("/")[1:]
+    parts = []
+    for i, seg in enumerate(segs):
+        last = i == len(segs) - 1
+        if seg[:1] in (":", "{", "*", "<"):
+            if last:     # 末段参数：字面量后不得接字母数字（/books 不吃 /bookshelf），参数段可缺
+                parts.append(r"(?![A-Za-z0-9_])(?:/[^\"'\s/]*)?")
+            else:
+                parts.append(r"/[^\"'\s/]+")
+        else:
+            parts.append("/" + re.escape(seg) + (r"(?![A-Za-z0-9_])" if last else ""))
+    return re.compile("".join(parts))
+
+
+def _method_pattern(method: str) -> re.Pattern:
+    """HTTP 方法在用例里的三种写法：大写词（GET /books、"DELETE " 字符串）、MethodGet（Go）、.get(（client.get）。"""
+    return re.compile(r"(?<![A-Za-z0-9_])" + method + r"(?![A-Za-z0-9_])"
+                      r"|(?i:method" + method + r")|(?i:\." + method.lower() + r"\()")
+
+
+def _inherit_text(v) -> str:
+    if v is None or isinstance(v, str):
+        return v or ""
+    return json.dumps(v, ensure_ascii=False) if isinstance(v, (dict, list)) else str(v)
+
+
+def _bigrams(text: str) -> set[str]:
+    """去空白/标点的相邻二字组（保留数字——corpus-001 真缺陷 expected 的 64/65 是判别信息）。"""
+    t = re.sub(r"[\s，。；：、（）()【】\[\]\"'`\-—_/\\.,;:!?]", "", text or "").lower()
+    return {t[i:i + 2] for i in range(len(t) - 1)}
+
+
+def _case_match_text(c: dict) -> str:
+    """命中判定用的用例文本：代码/正文/步骤 + 用例名。
+    用例名入场的理由（与任务书字面不同，设计卡变更记录有记）：API 项目的假设靶点是处理器函数
+    （app.py::create_coupon），HTTP 测试代码里零出现，只出现在生成器按靶点命名的 test_create_coupon_… 里。"""
+    return "\n".join(_inherit_text(c.get(k)) for k in ("code", "content", "steps", "name"))
+
+
+def case_hits_hypothesis(case: dict, hyp: dict, *, text: str | None = None,
+                         file_constraint: bool = False) -> bool:
+    """用例是否命中假设靶点：用例名含 h.id，或靶点的端点路径(+方法)/函数名 token 出现在用例文本。
+    token 边界只排除字母数字（允许下划线作分隔：test_check_length_… / test_create_coupon_…）。
+    file_constraint=True 时再要求靶点文件干（checker.py→checker）出现在文本（误配率>10% 时的收紧项）。"""
+    tok = hypothesis_target_tokens(str(hyp.get("target") or ""))
+    text = _case_match_text(case) if text is None else text
+    hid = str(hyp.get("id") or "")
+    if hid and hid in set(_HYP_ID_RE.findall(str(case.get("name") or ""))):
+        return True
+    if tok["path"]:
+        if not _path_pattern(tok["path"]).search(text):
+            return False
+        if tok["method"] and not _method_pattern(tok["method"]).search(text):
+            return False
+    elif tok["func"] and len(tok["func"]) >= 2:
+        if not re.search(r"(?<![A-Za-z0-9])" + re.escape(tok["func"]) + r"(?![A-Za-z0-9])", text):
+            return False
+    else:
+        return False
+    if file_constraint and tok["file"]:
+        stem = re.sub(r"\.\w+$", "", Path(tok["file"]).name)
+        if stem and not re.search(r"(?<![A-Za-z0-9])" + re.escape(stem) + r"(?![A-Za-z0-9])", text):
+            return False
+    return True
+
+
+def resolve_inherit_basis(case: dict, matched: list[dict]) -> tuple[str | None, dict]:
+    """多假设命中消歧 → (依据, 留痕)。同一靶点常有依据不同的多条假设（DELETE /books/:id 在
+    tid 2880 有 需求明示/惯例/文档 三条）：按用例 expected 与各假设 expected 的 2-gram 重叠率
+    挑最贴近的假设；并列或零重叠 → 取保守序最前（惯例<文档<需求明示），不凭空升到需求明示。"""
+    bases = {str(h.get("basis") or "").strip() for h in matched} - {""}
+    if not bases:
+        return None, {"hyps": []}
+    ids = [str(h.get("id") or "") for h in matched]
+    if len(bases) == 1:
+        return bases.pop(), {"resolved_by": "single", "hyps": ids}
+    eg = _bigrams(_inherit_text(case.get("expected")))
+    scored = []
+    for h in matched:
+        hg = _bigrams(_inherit_text(h.get("expected")))
+        scored.append((len(eg & hg) / min(len(eg), len(hg)) if eg and hg else 0.0, h))
+    top = max(s for s, _ in scored)
+    if top > 0:
+        cands = [h for s, h in scored if s == top]
+        cb = {str(h.get("basis") or "").strip() for h in cands}
+        if len(cb) == 1:
+            return cb.pop(), {"resolved_by": "overlap", "score": round(top, 3), "hyps": ids,
+                              "hyp": str(cands[0].get("id") or "")}
+        return (min(cb, key=_INHERIT_RANK.get),
+                {"resolved_by": "overlap_tie", "score": round(top, 3), "hyps": ids})
+    return min(bases, key=_INHERIT_RANK.get), {"resolved_by": "conservative", "hyps": ids}
+
+
+def inherit_basis(cases: list[dict], hypotheses: list[dict], *, file_constraint: bool = False,
+                  overlap_gate: bool = True, skipped: list[dict] | None = None) -> list[dict]:
+    """纯规则（不看旗标，零 LLM）：命中假设靶点的用例继承假设 basis，原地改 cases，返回继承记录。
+    只升不降：需求明示/文档 → 写入；惯例 → 仅当用例自报需求明示时改惯例（惯例失败只进争议区）；
+    其余不动。basis 留痕 c["basis_source"]={kind:inherit, hyp, from, resolved_by}。
+    overlap_gate（2026-11-30 回放实锤后加的保守项）：靶点命中只说明"测的是同一个函数/端点"，
+    同函数不同预期（如 check_length(None)）假设单并未表态——要求用例 expected 与所选假设 expected
+    有 ≥1 个 2-gram 重叠才继承；被门挡下的条目追加进 skipped（回放统计用）。"""
+    hyps = [h for h in (hypotheses or [])
+            if isinstance(h, dict) and str(h.get("target") or "").strip()
+            and str(h.get("basis") or "").strip() in _INHERIT_RANK]
+    if not hyps:
+        return []
+    records: list[dict] = []
+    for c in cases:
+        if not isinstance(c, dict) or c.get("template"):
+            continue
+        matched = [h for h in hyps if case_hits_hypothesis(c, h, file_constraint=file_constraint)]
+        if not matched:
+            continue
+        new, how = resolve_inherit_basis(c, matched)
+        old = str(c.get("expected_basis") or "").strip()
+        if not new or new == old:
+            continue
+        if new == "惯例" and old != "需求明示":
+            continue
+        if overlap_gate:
+            chosen = [h for h in matched if not how.get("hyp") or h.get("id") == how["hyp"]]
+            eg = _bigrams(_inherit_text(c.get("expected")))
+            if not any(eg & _bigrams(_inherit_text(h.get("expected"))) for h in chosen):
+                if skipped is not None:
+                    skipped.append({"name": c.get("name") or "?", "from": old, "would": new,
+                                    "hyps": how["hyps"], "resolved_by": how["resolved_by"]})
+                continue
+        c["expected_basis"] = new
+        c["basis_source"] = {"kind": "inherit", "hyp": how.get("hyp") or "|".join(how["hyps"]),
+                             "from": old, "resolved_by": how["resolved_by"]}
+        records.append({"name": c.get("name") or "?", "from": old, "to": new, **how})
+    return records
+
+
+def _inherit_basis_from_hypotheses(cases: list[dict], strat: dict | None) -> list[dict]:
+    """D1 入口（旗标门）：MTA_BASIS_INHERIT ∧ MTA_HYPOTHESIS ∧ strat.hypotheses 非空才走继承；
+    任一不满足直接返回空清单、cases 一字不动（默认关=路径逐字节不变）。"""
+    if not (config.BASIS_INHERIT_ENABLED and config.HYPOTHESIS_SHEET_ENABLED):
+        return []
+    hyps = (strat or {}).get("hypotheses") or []
+    if not hyps:
+        return []
+    records = inherit_basis(cases, hyps)
+    if records:
+        log.info("gen_tests 依据透传继承 %d 案: %s", len(records),
+                 [(r["name"], r["from"], r["to"]) for r in records[:5]])
+    return records
+
+
 def _condition_gaps(conditions: list[dict], cases: list[dict]) -> list[dict]:
     """方案C：确定性 2-gram 映射（与 map_requirements 启发式同源）找出无用例对准的条件。"""
     from .evaluate import _heuristic_map          # 延迟导入避免环形依赖
@@ -1958,6 +2142,8 @@ def generate_tests(api_key: str, args: dict, task_id: int, runner) -> str:
     if basis_downgraded:
         log.info("gen_tests task=%s 需求明示降级 %d 案: %s",
                  task_id, len(basis_downgraded), basis_downgraded[:5])
+    # —— 阶段 2·D1 依据透传（MTA_BASIS_INHERIT，默认关）：命中假设靶点的用例继承假设 basis，只升不降 ——
+    _inherit_basis_from_hypotheses(data["cases"], strat)
 
     # —— 静态闸（§3.6 第 1 道）：语法 + from-import 符号存在性，坏案在写盘前剔除 ——
     data["cases"], rejected = _static_filter(data["cases"], ws, data.get("imports") or "")
@@ -2147,11 +2333,14 @@ def generate_tests(api_key: str, args: dict, task_id: int, runner) -> str:
         for c in data["cases"]:
             conn.execute(
                 """INSERT INTO test_cases(script_id, source, name, method, content,
-                                      priority, input, steps, expected, expected_basis)
-               VALUES (?,?,?,?,?,?,?,?,?,?)""",
+                                      priority, input, steps, expected, expected_basis,
+                                      basis_source)
+               VALUES (?,?,?,?,?,?,?,?,?,?,?)""",
                 (script_id, "ai", c.get("name", "unnamed"), c.get("method"), c["code"],
                  c.get("priority"), c.get("input"), c.get("steps"),
-                 c.get("expected"), c.get("expected_basis")))
+                 c.get("expected"), c.get("expected_basis"),
+                 # 阶段 2·D1：继承留痕 JSON（未继承=None，旁路只多写）
+                 json.dumps(c["basis_source"], ensure_ascii=False) if c.get("basis_source") else None))
         conn.commit()
     except Exception:
         conn.rollback()

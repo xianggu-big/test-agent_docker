@@ -123,7 +123,8 @@ _MIGRATIONS = {
                      "review": "TEXT",           # 报告二次审查结论 JSON（§3.4 双闸）
                      "analysis": "TEXT"},        # AI 缺陷分析与修复建议 JSON（报告概览失败框，按需生成缓存）
     "test_cases": {"priority": "TEXT", "input": "TEXT", "steps": "TEXT",
-                   "expected": "TEXT", "expected_basis": "TEXT"},  # 六要素结构化（§3.3）
+                   "expected": "TEXT", "expected_basis": "TEXT",     # 六要素结构化（§3.3）
+                   "basis_source": "TEXT"},                          # 阶段 2·D1（2026-11-30）：依据继承留痕 JSON，旁路只多写
     "evaluation_rounds": {"level": "TEXT DEFAULT 'L1'"},  # 四级双轨：老库补级别维度，存量行=L1
     "call_edges": {"file": "TEXT", "lineno": "INTEGER"},  # 跨级溯源：老库补函数定义位置
     "test_scripts": {"filename": "TEXT"},        # 两阶段：布考场按审查结论重建生成文件的键
