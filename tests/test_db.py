@@ -1,6 +1,6 @@
 """数据层回归：建库幂等、表数量、确认门默认值（fail-closed 的根基）。
 
-表数量当前为 39（2026-11-25 学院达标 T2 增 agent_runs/agent_steps 运行账本两表）：
+表数量当前为 40（2026-11-25 T2 增 agent_runs/agent_steps；2026-11-30 阶段 2·D4 增 basis_backfill_log 依据补打留痕表）：
 15 张业务表 + rtm_maps（map_requirements 产物）+
 evaluation_rounds（P1-③：R-Loop 每轮评估结构化落库，轨迹唯一真源）+
 complexity_hotspots（W4：radon 复杂度热点快照，报告"热点未覆盖"指标数据源）+
@@ -13,13 +13,13 @@ from test_agent.store import db
 
 
 def test_init_db_creates_all_tables(tmp_path):
-    assert db.init_db(tmp_path / "t.db") == 39
+    assert db.init_db(tmp_path / "t.db") == 40
 
 
 def test_init_db_idempotent(tmp_path):
     p = tmp_path / "t.db"
     db.init_db(p)
-    assert db.init_db(p) == 39  # 第二次不炸也不重建
+    assert db.init_db(p) == 40  # 第二次不炸也不重建
 
 
 def test_rtm_conditions_table_exists(tmp_path):

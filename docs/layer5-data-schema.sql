@@ -670,3 +670,23 @@ CREATE TABLE IF NOT EXISTS agent_steps (
   created_at     TEXT NOT NULL DEFAULT (datetime('now')),
   UNIQUE (run_id, loop_no, step_no)
 );
+
+-- 45) 依据补打留痕表（阶段 2·D4，2026-11-30；旗标 MTA_BASIS_BACKFILL 默认关；设计=docs/设计方案-阶段2扩充-难度路由与依据标签闭环-20261130.md §8）
+--     一行=一次对 test_cases.expected_basis 的审计疑点或补打；status 状态机 pending→applied | rejected | rolled_back；
+--     只改 expected_basis(+basis_source)，不改 expected/代码/判决；可按本表反向 UPDATE 回滚（scripts/basis_backfill.py --verify 核对）。
+CREATE TABLE IF NOT EXISTS basis_backfill_log (
+  id             INTEGER PRIMARY KEY AUTOINCREMENT,
+  task_id        INTEGER NOT NULL REFERENCES test_tasks(id),
+  case_id        INTEGER REFERENCES test_cases(id),
+  field          TEXT NOT NULL DEFAULT 'expected_basis',
+  before         TEXT,
+  after          TEXT,
+  rule           TEXT NOT NULL,             -- R1..R5（R6 索引标签走 audit_index_labels.py，不入本表）
+  method         TEXT CHECK (method IN ('inherit','rule','llm')),
+  evidence       TEXT,                      -- 审计证据 JSON（命中子句/靶点/假设 id）
+  llm_call_id    INTEGER REFERENCES llm_calls(id),
+  status         TEXT NOT NULL DEFAULT 'pending'
+                 CHECK (status IN ('pending','applied','rejected','rolled_back')),
+  created_at     TEXT NOT NULL DEFAULT (datetime('now'))
+);
+CREATE INDEX IF NOT EXISTS idx_basis_backfill_task ON basis_backfill_log(task_id, case_id);

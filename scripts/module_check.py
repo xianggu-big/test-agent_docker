@@ -157,6 +157,7 @@ def part1_completion() -> list[Item]:
     #     + 31 grpc_asserts：grpc_assert 断言台账（黑盒能力补齐阶段4，method 闸+grpcurl 执行结果）
     #     + 40-42 tool_catalog/tool_installations/plugin_proposals：Agent Loop 包 2（2026-11-21）
     #     + 43-44 agent_runs/agent_steps：运行级账本（学院达标 T2，2026-11-25）
+    #     + 45 basis_backfill_log：依据补打留痕（阶段 2·D4，2026-11-30）
     ddl = config.SCHEMA_PATH.read_text(encoding="utf-8")
     created = set(re.findall(r"CREATE TABLE IF NOT EXISTS\s+(\w+)", ddl))
     expected_tables = {
@@ -169,10 +170,10 @@ def part1_completion() -> list[Item]:
         "app_logs", "db_asserts", "ui_asserts", "grpc_asserts", "app_settings",
         "route_plan", "module_profiles",
         "tool_catalog", "tool_installations", "plugin_proposals",
-        "agent_runs", "agent_steps"}
+        "agent_runs", "agent_steps", "basis_backfill_log"}
     (ok if created == expected_tables else miss)(
-        "L5 schema 39 表契约",
-        "39 表齐备" if created == expected_tables else
+        "L5 schema 40 表契约",
+        "40 表齐备" if created == expected_tables else
         f"缺失={sorted(expected_tables - created)} 多余={sorted(created - expected_tables)}")
     tasks_ddl = re.search(r"CREATE TABLE IF NOT EXISTS test_tasks\s*\(.*?\n\)", ddl, re.S)
     (ok if tasks_ddl and "ready_for_review" in tasks_ddl.group(0) else miss)(

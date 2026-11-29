@@ -28,7 +28,7 @@ def conn(tmp_path):
 
 def test_init_db_returns_39(tmp_path):
     """守卫同步：37 → 39（agent_runs / agent_steps，学院达标 T2）。"""
-    assert db.init_db(tmp_path / "t.db") == 39
+    assert db.init_db(tmp_path / "t.db") == 40
 
 
 def test_taskstate_declares_run_keys():

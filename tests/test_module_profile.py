@@ -233,7 +233,7 @@ def test_analyze_规则未命中_接线走兜底(tmp_path, monkeypatch):
 def test_落库_幂等重写(tmp_path):
     from test_agent.store.db import init_db
     db = tmp_path / "t.db"
-    assert init_db(db) == 39                       # 39 表契约（40-42 包 2 + 43-44 T2）
+    assert init_db(db) == 40                       # 40 表契约（40-42 包 2 + 43-44 T2 + 45 阶段 2·D4）
     conn = sqlite3.connect(db)
     conn.execute("INSERT INTO users(username, password_hash) VALUES ('u', 'x')")
     conn.execute("INSERT INTO projects(user_id, repo_url, name) VALUES (1, 'r', 'n')")
