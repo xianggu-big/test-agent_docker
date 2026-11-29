@@ -267,7 +267,7 @@ AGENT_LOOP_OBSERVE_CAP = int(os.environ.get("MTA_AGENT_LOOP_OBSERVE_CAP", "3") o
 LOOP_ROUTER_ENABLED = _flag("MTA_LOOP_ROUTER", False)
 LOOP_ROUTER_GATE1 = None                         # 闸 1 阈值：None=恒判难
 LOOP_ROUTER_GATE2 = {"coverage_line_gt": 0.985,  # 覆盖率 > 此值
-                     "n_cases_gt": 26.5,         # ∧ 首轮用例数 > 此值 → 难
+                     "n_cases_gt": 26.5,         # ∧ 首轮执行结果行数（test_case_results，A1 同口径）> 此值 → 难
                      "directional": True}        # 方向性候选，令 B 验证
 # V4（宏观稿附录 B 对码实锤 nodes.py:1049 l4 误用 L3 开关）：独立 L4 开关，
 # 默认 False=现状逐字节不变（此前 l4 路线随 LEVELS_L3_ENABLED 联动）

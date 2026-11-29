@@ -6,12 +6,16 @@
   （S2=索引命中 kind）。信号 S1（需求子句可溯率）需要索引文档，strategy 节点拿不到
   → 本实现把 S1 记 None，S3（具体度：数字/状态码/模糊词/字数）按需求文本算。
   阈值 ``config.LOOP_ROUTER_GATE1``：``None`` ⇒ 恒判「难」（退化成全程开循环，宁多开不漏检）。
-- **闸 2 复判**（evaluate 首轮后）：``gate2(conn, tid, state)`` 读 test_cases 算首轮用例数，
-  覆盖率取 evaluate 当轮 ``state["coverage_line"]``。阈值 ``config.LOOP_ROUTER_GATE2``
+- **闸 2 复判**（evaluate 首轮后）：``gate2(conn, tid, state, coverage_line=...)`` 读 ``test_case_results``
+  算首轮执行结果行数（与 A1 回测 ``scripts/agentloop_d0_signals.py::s4_of`` 同一 SQL 口径，阈值 26.5
+  在该口径上选出）；覆盖率由 evaluate 节点**显式传入本轮解析值**（局部变量 ``coverage``）——
+  evaluate 首轮调闸时 ``state["coverage_line"]`` 尚不存在（该键要等节点返回 out 后才进 state），
+  读 state 恒 None ⇒ 死闸（A5 修复轮实锤）。阈值 ``config.LOOP_ROUTER_GATE2``
   候选 ``coverage_line > 0.985 ∧ n_cases > 26.5 → 难``（A1 回测「方向性」，难格全为
   corpus-001、同批选阈）。``None`` ⇒ 恒判「易」（闸 2 关，路由维持原逻辑）。
 
 决策只写 state/out 的 ``agent_route`` 与账本 ``agent_runs.route_json``；**永不改 verdict**。
+evaluate 后的路由唯一真源＝``graph/builder._after_evaluate_agent``（本模块不另设路由函数）。
 阈值来源注释见 ``config.LOOP_ROUTER_GATE1/GATE2``。
 """
 from __future__ import annotations
@@ -70,33 +74,49 @@ def gate1(state: dict) -> dict:
             "thresholds": dict(thr), "reason": "S1<阈值 或 模糊词≥阈值∧零数字"}
 
 
-def gate2(conn, tid: int, state: dict) -> dict:
+def gate2(conn, tid: int, state: dict, coverage_line: float | None = None) -> dict:
     """闸 2 复判 → ``{"decision": "hard"|"easy", "signals": {需求明示占比, dispute 占比, 端点缺口, 覆盖率, n_cases}}``。
 
+    ``coverage_line``：evaluate 节点本轮从 stdout 解析的覆盖率（**显式传入**）；未传则回落
+    ``state["coverage_line"]``（evaluate 首轮时该键尚不存在→None，仅为兼容保留）。
     阈值 ``config.LOOP_ROUTER_GATE2``：``coverage_line > coverage_line_gt ∧ n_cases > n_cases_gt``
-    → 难（AND）。覆盖率取 evaluate 当轮 ``state["coverage_line"]``（None=不可判→易）。
-    ``None`` ⇒ 恒判「易」。需求明示占比 / dispute 占比只记信号（零 LLM 直算），不参与判定
+    → 难（AND）。``n_cases``＝首轮执行结果行数（``test_case_results``，与 A1 回测 ``s4_of``
+    同口径：先取首个有 generated 结果的轮次，没有则取首个有结果的轮次，数该轮全部行）；
+    零执行行→None（不可判→易）。
+    ``None`` 阈值 ⇒ 恒判「易」。需求明示占比 / dispute 占比只记信号（零 LLM 直算），不参与判定
     ——A1 回测里两者与难度的经验方向不稳（报告 §4 注），预注册 R4 单列后再议。
     """
     thr = config.LOOP_ROUTER_GATE2
-    cov = state.get("coverage_line")
+    cov = state.get("coverage_line") if coverage_line is None else coverage_line
+    n_cases = n_explicit = n_defined = None
     try:
+        first = conn.execute(
+            "SELECT MIN(round_no) r FROM test_case_results WHERE task_id=? AND origin='generated'",
+            (tid,)).fetchone()
+        if first is None or first["r"] is None:
+            first = conn.execute(
+                "SELECT MIN(round_no) r FROM test_case_results WHERE task_id=?", (tid,)).fetchone()
+        if first is not None and first["r"] is not None:
+            n_cases = int(conn.execute(
+                "SELECT COUNT(*) n FROM test_case_results WHERE task_id=? AND round_no=?",
+                (tid, first["r"])).fetchone()["n"])
         row = conn.execute(
             """SELECT COUNT(*) AS n,
                       SUM(CASE WHEN c.expected_basis='需求明示' THEN 1 ELSE 0 END) AS n_explicit
                FROM test_cases c JOIN test_scripts sc ON sc.id=c.script_id
                WHERE sc.task_id=? AND c.source='ai' AND c.enabled=1""", (tid,)).fetchone()
-        n_cases = int(row["n"] or 0)
+        n_defined = int(row["n"] or 0)
         n_explicit = int(row["n_explicit"] or 0)
     except Exception:        # noqa: BLE001 —— 闸是旁路，读库失败不炸主链路
-        n_cases, n_explicit = None, None
+        n_cases, n_explicit, n_defined = None, None, None
     # dispute 占比：需 is_unfounded 逐条回放（defect_handoff.load_defects），首轮 evaluate 时
     # 尚无保留失败清单，零 LLM 直算不可得 → 记 None 不假造；预注册 R4 单列后再议
-    signals = {"需求明示占比": round(n_explicit / n_cases, 3) if n_cases else None,
+    signals = {"需求明示占比": round(n_explicit / n_defined, 3) if n_defined else None,
                "dispute 占比": None,
                "端点缺口": len(state.get("index_endpoint_gaps") or []),
                "覆盖率": cov,
-               "n_cases": n_cases}
+               "n_cases": n_cases,                 # A1 同口径：首轮执行结果行数（判定量）
+               "n_cases_defined": n_defined}      # 仅记录：test_cases 定义数（不参与判定）
     if thr is None:
         return {"decision": "easy", "signals": signals, "thresholds": None,
                 "reason": "gate2 阈值 None → 闸 2 关，维持原路由"}
@@ -105,13 +125,5 @@ def gate2(conn, tid: int, state: dict) -> dict:
     return {"decision": "hard" if hard else "easy", "signals": signals,
             "thresholds": {k: v for k, v in thr.items() if k != "directional"},
             "directional": bool(thr.get("directional")),
-            "reason": f"coverage_line>{thr['coverage_line_gt']} ∧ n_cases>{thr['n_cases_gt']}"}
-
-
-def route_after_gate2(state: dict, current: str) -> str:
-    """evaluate 后路由：gate2 判难 → ``diagnose``（只读诊断后回 generate），否则维持 ``current``。"""
-    route = state.get("agent_route") or {}
-    g2 = (route.get("gate2") or {}) if isinstance(route, dict) else {}
-    if g2.get("decision") == "hard":
-        return "diagnose"
-    return current
+            "reason": f"coverage_line>{thr['coverage_line_gt']} ∧ n_cases>{thr['n_cases_gt']}"
+                      + ("" if n_cases is not None else "（n_cases 不可得→易）")}

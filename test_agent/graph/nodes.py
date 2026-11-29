@@ -1034,11 +1034,14 @@ def make_nodes(deps: GraphDeps) -> dict:
             idx_doc = ensure_index(tid, Path(state["workspace"]),
                                    [state.get("primary_language", "")] or ["python"])
             hit = match_requirement(idx_doc, state.get("requirement", ""))
-            # 阶段 2·D5（2026-11-30）：命中摘要落 state（闸 1 S2 信号）——366 教训：同时进 out
-            state["index_hit"] = {"kind": hit["kind"], "module": hit.get("module"),
-                                  "confidence": hit.get("confidence"),
-                                  "endpoints_n": hit.get("count")}
-            out["index_hit"] = state["index_hit"]
+            # 阶段 2·D5（2026-11-30）：命中摘要落 state（闸 1 S2 信号）——366 教训：同时进 out。
+            # A5 修复轮：按铁律 2 加旗标门（路由关=state/out 不多出数据键，逐字节不变）；
+            # 任务书 §2.A5 原文写无条件落，以铁律为准，设计卡变更记录已改。
+            if getattr(config, "LOOP_ROUTER_ENABLED", False):
+                state["index_hit"] = {"kind": hit["kind"], "module": hit.get("module"),
+                                      "confidence": hit.get("confidence"),
+                                      "endpoints_n": hit.get("count")}
+                out["index_hit"] = state["index_hit"]
             if hit["kind"] == "module":
                 closure = dependency_closure(idx_doc, hit["module"], hops=1,
                                              callgraph=idx_doc.get("callgraph"))
@@ -1808,11 +1811,13 @@ def make_nodes(deps: GraphDeps) -> dict:
         round_no = state.get("round_no", 0)
         # —— 阶段 2·D5 闸 2 复判（MTA_LOOP_ROUTER 默认关）：首轮跑完且非 pass/stop →
         #    后验判难/易写 state+out（不改 verdict；路由由 builder._after_evaluate_agent 读）——
+        #    A5 修复轮：本轮覆盖率在局部变量 coverage（state["coverage_line"] 要等本节点返回
+        #    out 后才进 state，首轮读 state 恒 None ⇒ 死闸）→ 显式传给 gate2。
         if (getattr(config, "LOOP_ROUTER_ENABLED", False) and round_no == 1
                 and verdict not in ("pass", "stop")):
             from ..skills.loop_router import gate2
             try:
-                r2 = gate2(conn, tid, state)
+                r2 = gate2(conn, tid, state, coverage_line=coverage)
             except Exception as e:  # noqa: BLE001 —— 闸是旁路，失败不炸评估主链路
                 r2 = {"decision": "easy", "signals": {}, "error": f"{type(e).__name__}: {e}"}
             state["agent_route"] = {**(state.get("agent_route") or {}), "gate2": r2,

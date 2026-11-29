@@ -2,12 +2,15 @@
 
 1) gate1：阈值 None → 恒判难（宁多开不漏检）；给阈值时泛需求 39 字→hard、契约需求→easy；
    S3 具体度纯文本可复算。
-2) gate2：coverage_line>0.985 ∧ n_cases>26.5 → hard（AND）；阈值 None → easy。
+2) gate2：coverage_line>0.985 ∧ n_cases>26.5 → hard（AND）；阈值 None → easy；n_cases 与 A1 回测
+   同口径（test_case_results 首轮执行结果行数，非 test_cases 定义数）。
 3) strategy 直通：路由开 ∧ 判易 → 不调 run_tool_loop（monkeypatch 断言），返回
    agent_strategy=={} ∧ agent_loop_enabled False ∧ agent_route.final=="fixed"；判难 → 调循环、
    route 进 out；路由关 → 不调 gate1、返回值无 agent_route 键（逐字节不变）。
 4) _after_evaluate_agent：路由关=原三分支逐字节；路由开读 gate2 判 diagnose/generate。
-5) run_scale.arm_loop_enabled：route_json.final 优先，缺列/空回落 flags。
+5) 真实 evaluate 节点驱动：闸 2 拿到本轮解析覆盖率（非 state 键）→ gate2.hard → final=escalated
+   → _after_evaluate_agent 路由 diagnose；路由关时 evaluate 返回值无 agent_route 键。
+6) run_scale.arm_loop_enabled：route_json.final 优先，缺列/空回落 flags。
 """
 import json
 import sqlite3
@@ -61,7 +64,8 @@ def test_gate1_index_hit缺失不炸(monkeypatch):
 
 
 # ---------------- gate2 ----------------
-def _conn_with_cases(tmp_path, n_cases, n_explicit=0):
+def _conn_with_cases(tmp_path, n_cases, n_explicit=0, n_results=None):
+    """n_cases＝test_cases 定义数；n_results＝首轮 test_case_results 执行行数（缺省=同定义数）。"""
     db.init_db(tmp_path / "t.db")
     c = db.get_conn(tmp_path / "t.db")
     uid = c.execute("INSERT INTO users(username, password_hash) VALUES ('u','x')").lastrowid
@@ -74,11 +78,14 @@ def _conn_with_cases(tmp_path, n_cases, n_explicit=0):
         basis = "需求明示" if i < n_explicit else "模型推断"
         c.execute("INSERT INTO test_cases(script_id, name, source, enabled, expected_basis, content) "
                   "VALUES (?, ?, 'ai', 1, ?, 'def test_x(): pass')", (sid, f"c{i}", basis))
+    for i in range(n_cases if n_results is None else n_results):
+        c.execute("INSERT INTO test_case_results(task_id, round_no, level, nodeid, name, status, origin) "
+                  "VALUES (?, 1, 'L1', ?, ?, 'passed', 'generated')", (tid, f"t.py::c{i}", f"c{i}"))
     c.commit()
     return c, tid
 
 
-def test_gate2_覆盖率与用例数AND_判难(tmp_path, monkeypatch):
+def test_gate2_覆盖率与用例数AND_判难(tmp_path):
     c, tid = _conn_with_cases(tmp_path, 30, n_explicit=6)
     r = lr.gate2(c, tid, {"coverage_line": 0.99, "index_endpoint_gaps": []})
     assert r["decision"] == "hard"
@@ -91,6 +98,31 @@ def test_gate2_覆盖率与用例数AND_判难(tmp_path, monkeypatch):
     r_low = lr.gate2(c, tid, {"coverage_line": 0.7})
     assert r_low["decision"] == "easy"
     assert lr.gate2(c, tid, {"coverage_line": None})["decision"] == "easy"   # 无覆盖率=不可判→易
+
+
+def test_gate2_n_cases按A1口径_执行结果行数而非定义数(tmp_path):
+    """阈值 26.5 选自 A1 回测 s4_of 的 n_cases（首轮 test_case_results 行数）——闸必须同源：
+    定义 40 条但首轮只执行 10 条 → 易；定义 10 条但执行 30 行 → 难；零执行行 → None → 易。"""
+    c, tid = _conn_with_cases(tmp_path, 40, n_results=10)
+    r = lr.gate2(c, tid, {"coverage_line": 1.0})
+    assert r["decision"] == "easy"
+    assert r["signals"]["n_cases"] == 10 and r["signals"]["n_cases_defined"] == 40
+    c2, tid2 = _conn_with_cases(tmp_path / "b", 10, n_results=30)
+    assert lr.gate2(c2, tid2, {"coverage_line": 1.0})["decision"] == "hard"
+    c3, tid3 = _conn_with_cases(tmp_path / "c", 40, n_results=0)
+    r3 = lr.gate2(c3, tid3, {"coverage_line": 1.0})
+    assert r3["decision"] == "easy" and r3["signals"]["n_cases"] is None
+    assert "n_cases 不可得" in r3["reason"]
+
+
+def test_gate2_显式coverage_line优先于state键(tmp_path):
+    c, tid = _conn_with_cases(tmp_path, 30)
+    # evaluate 首轮 state 无 coverage_line 键：显式传入的 0.99 必须生效（修复前恒 None→易）
+    r = lr.gate2(c, tid, {}, coverage_line=0.99)
+    assert r["decision"] == "hard" and r["signals"]["覆盖率"] == 0.99
+    # 显式传入 None（解析失败）→ 不拿 state 旧值顶替
+    assert lr.gate2(c, tid, {"coverage_line": 0.99}, coverage_line=None)["signals"]["覆盖率"] == 0.99
+    assert lr.gate2(c, tid, {})["decision"] == "easy"
 
 
 def test_gate2_阈值None_闸关恒易(tmp_path, monkeypatch):
@@ -106,10 +138,9 @@ def test_gate2_端点缺口计入信号(tmp_path):
     assert r["signals"]["端点缺口"] == 2 and r["signals"]["dispute 占比"] is None
 
 
-def test_route_after_gate2():
-    assert lr.route_after_gate2({"agent_route": {"gate2": {"decision": "hard"}}}, "generate") == "diagnose"
-    assert lr.route_after_gate2({"agent_route": {"gate2": {"decision": "easy"}}}, "generate") == "generate"
-    assert lr.route_after_gate2({}, "generate") == "generate"
+def test_模块不再有第二个路由真源():
+    """A5 修复轮：route_after_gate2 为死代码且不查 DIAG_MAX_ROUNDS，已删；路由唯一真源=builder。"""
+    assert not hasattr(lr, "route_after_gate2")
 
 
 # ---------------- strategy 直通 ----------------
@@ -213,6 +244,88 @@ def test_after_evaluate_路由开_读gate2(monkeypatch):
                                           "agent_route": {"gate2": {"decision": "hard"}}}) == "report"
     assert builder._after_evaluate_agent({"verdict": "repair_env", "round_no": 1,
                                           "agent_route": {"gate2": {"decision": "hard"}}}) == "provision"
+
+
+# ---------------- 真实 evaluate 节点驱动（A5 修复轮：闸 2 死闸回归锁） ----------------
+from test_agent.graph.nodes import GraphDeps, make_nodes   # noqa: E402
+
+
+def _eval_env(tmp_path, monkeypatch, n_results):
+    monkeypatch.setattr(config, "DATA_DIR", tmp_path)
+    monkeypatch.setattr(config, "DB_PATH", tmp_path / "t.db")
+    c, tid = _conn_with_cases(tmp_path, n_results, n_results=n_results)
+    ses = c.execute("INSERT INTO agent_sessions(task_id) VALUES (?)", (tid,)).lastrowid
+    c.commit()
+    return c, tid, ses
+
+
+def _eval_state(tid, ses, tmp_path, stdout):
+    # 首轮全过但覆盖率 99% < 目标 100% → verdict=repair_gen（补测）——闸 2 的真实触发场景
+    return {"task_id": tid, "session_id": ses, "primary_language": "python", "container_name": "c",
+            "coverage_target": 1.0,
+            "last_exit": 0, "last_stdout": stdout, "last_stderr": "", "round_no": 1,
+            "fingerprints": [], "workspace": str(tmp_path)}
+
+
+HARD_STDOUT = "30 passed in 1.00s\nName                       Stmts   Miss  Cover\nTOTAL                       30      0   99%\n"
+EASY_STDOUT = "10 passed in 1.00s\nName                       Stmts   Miss  Cover\nTOTAL                       10      0   99%\n"
+
+
+def test_evaluate_路由开_闸2拿到本轮覆盖率_升级escalated_路由diagnose(tmp_path, monkeypatch):
+    """修复前：evaluate 首轮读 state["coverage_line"] 恒 None → gate2 恒判易 → diagnose 不可达。
+    本例驱动真实 evaluate 节点（非桩）：覆盖率只在 stdout 里（state 无该键），闸 2 必须拿到
+    0.99 并判难，final=escalated，_after_evaluate_agent 读到 diagnose。"""
+    monkeypatch.setattr(config, "LOOP_ROUTER_ENABLED", True)
+    monkeypatch.setattr(config, "LOOP_ROUTER_GATE2",
+                        {"coverage_line_gt": 0.985, "n_cases_gt": 26.5, "directional": True})
+    c, tid, ses = _eval_env(tmp_path, monkeypatch, 30)
+    seen = []
+    real_gate2 = lr.gate2
+
+    def spy(conn, t, state, coverage_line=None):
+        seen.append((coverage_line, state.get("coverage_line")))
+        return real_gate2(conn, t, state, coverage_line=coverage_line)
+    monkeypatch.setattr(lr, "gate2", spy)
+    nodes = make_nodes(GraphDeps(conn=c, runner=None, registry=None, skills={}))
+    st = _eval_state(tid, ses, tmp_path, HARD_STDOUT)
+    assert "coverage_line" not in st                      # 首轮 state 确无该键（复现死闸前提）
+    out = nodes["evaluate"](st)
+    assert seen == [(0.99, None)], seen                   # 显式传入本轮解析值；state 键仍 None
+    g2 = out["agent_route"]["gate2"]
+    assert g2["decision"] == "hard" and g2["signals"]["覆盖率"] == 0.99
+    assert g2["signals"]["n_cases"] == 30
+    assert out["agent_route"]["final"] == "escalated"
+    assert out["verdict"] == "repair_gen"                # 闸不改判决
+    assert builder._after_evaluate_agent({**st, **out}) == "diagnose"
+    # 路由真源处：超轮次预算仍留给补测
+    assert builder._after_evaluate_agent({**st, **out, "round_no": config.AGENT_LOOP_DIAG_MAX_ROUNDS + 1}) \
+        == "generate"
+
+
+def test_evaluate_路由开_首轮执行行数不足_闸2判易_路由generate(tmp_path, monkeypatch):
+    monkeypatch.setattr(config, "LOOP_ROUTER_ENABLED", True)
+    monkeypatch.setattr(config, "LOOP_ROUTER_GATE2",
+                        {"coverage_line_gt": 0.985, "n_cases_gt": 26.5, "directional": True})
+    c, tid, ses = _eval_env(tmp_path, monkeypatch, 10)
+    nodes = make_nodes(GraphDeps(conn=c, runner=None, registry=None, skills={}))
+    st = _eval_state(tid, ses, tmp_path, EASY_STDOUT)
+    out = nodes["evaluate"](st)
+    assert out["verdict"] == "repair_gen"
+    assert out["agent_route"]["gate2"]["decision"] == "easy"
+    assert out["agent_route"]["final"] == "loop"      # 无 gate1 时缺省 loop（不是 escalated）
+    assert builder._after_evaluate_agent({**st, **out}) == "generate"
+
+
+def test_evaluate_路由关_返回值无route键_不调gate2(tmp_path, monkeypatch):
+    monkeypatch.setattr(config, "LOOP_ROUTER_ENABLED", False)
+    c, tid, ses = _eval_env(tmp_path, monkeypatch, 30)
+    monkeypatch.setattr(lr, "gate2", lambda *a, **k: pytest.fail("路由关时不得调 gate2"))
+    nodes = make_nodes(GraphDeps(conn=c, runner=None, registry=None, skills={}))
+    st = _eval_state(tid, ses, tmp_path, HARD_STDOUT)
+    out = nodes["evaluate"](st)
+    assert "agent_route" not in out and "agent_route" not in st
+    assert out["coverage_line"] == 0.99                 # 节点本身照常返回覆盖率
+    assert builder._after_evaluate_agent({**st, **out}) == "diagnose"   # 关态原逻辑：首轮 repair_gen→diagnose
 
 
 # ---------------- run_scale.arm_loop_enabled ----------------
