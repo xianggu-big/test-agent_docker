@@ -118,6 +118,9 @@ class QueueWorker:
     def start(self) -> None:
         if self._thread and self._thread.is_alive():
             return
+        # stop() 之后再 start（服务 shutdown→重启 / 测试夹具 teardown→下一用例 startup）
+        # 必须复位停止位，否则新线程进 _loop 即退出，队列静默停摆
+        self._stop.clear()
         self._recover()
         # 运行账本自愈对账（§6.3）：worker 每次启动把残留 running 的 run 收口——
         # 图异常/进程被杀/漏接退出路径都不会留下永久 running。旗标关=零开销。
@@ -297,3 +300,17 @@ def start_worker() -> QueueWorker:
     w = get_worker()
     w.start()
     return w
+
+
+def stop_worker(timeout: float = 5.0) -> None:
+    """停进程级 worker 并等其轮询线程退出（服务 shutdown / 测试夹具 teardown 用）。
+    worker 线程泄漏根因（2026-11-30）：start_worker() 起的 daemon 在 TestClient 退出后
+    仍常驻，get_conn() 每次动态读 config.DB_PATH → 跨 tmp 库认领后续测试的 queued 行
+    （pytest 偶发时序红）。不重置单例：下次 start_worker() 见线程已死会重新拉起。"""
+    w = _worker
+    if w is None:
+        return
+    w.stop()
+    t = w._thread
+    if t is not None and t.is_alive() and t is not threading.current_thread():
+        t.join(timeout)

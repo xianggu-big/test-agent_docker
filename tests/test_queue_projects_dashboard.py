@@ -113,6 +113,22 @@ def test_queue_recover_marks_running_interrupted(tmp_db):
     assert row["status"] == "failed" and "重启" in row["error"]
 
 
+def test_stop_worker_then_restart(tmp_db):
+    """worker 线程泄漏修复回归锁（2026-11-30）：stop_worker 必须真停线程；
+    停后再 start_worker 必须能重新拉起（停止位复位），且不丢单例。"""
+    from test_agent.store import queue as qmod
+    w = qmod.start_worker()
+    t = w._thread
+    assert t is not None and t.is_alive()
+    qmod.stop_worker(timeout=5)
+    assert not t.is_alive(), "stop_worker 返回后轮询线程必须已退出"
+    w2 = qmod.start_worker()
+    assert w2 is w and w2._thread is not t and w2._thread.is_alive(), "停后重启必须拉起新线程"
+    assert not w._stop.is_set(), "重启必须复位停止位"
+    qmod.stop_worker(timeout=5)
+    assert not w2._thread.is_alive()
+
+
 def test_queue_snapshot_shape(tmp_db, monkeypatch):
     # 全量回归隔离（同 test_state_machine_fixes）：常驻 worker daemon 抢行→断言抖动
     monkeypatch.setattr(QueueWorker, "_step", lambda self: False)

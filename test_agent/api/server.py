@@ -1878,3 +1878,15 @@ def _startup() -> None:
     except Exception as e:      # noqa: BLE001 —— 队列起不来不阻断服务（单项下发仍可走旧路径）
         log.error("执行队列启动失败: %s: %s", type(e).__name__, e)
     log.info("L1 服务就绪：http://127.0.0.1:8000（演示账号 admin/admin123 · dev/dev123 · caller/caller123）")
+
+
+@app.on_event("shutdown")
+def _shutdown() -> None:
+    # B1：停执行队列 worker 并等线程退出。生产上守护线程本就随进程退出，这里只是把它
+    # 显式收口；测试会话内 TestClient 退出后不再残留轮询线程（worker 线程泄漏根因，
+    # 2026-11-30）——残留线程会跨 tmp 库认领后续测试的 queued 行。
+    try:
+        from ..store.queue import stop_worker
+        stop_worker()
+    except Exception as e:      # noqa: BLE001 —— 停不下不阻断关停（daemon 随进程退出）
+        log.warning("执行队列停止异常: %s: %s", type(e).__name__, e)
