@@ -4,6 +4,8 @@
 读 tag=rt 的 12 格（cells/scale_rt_*.json）+ 生产库（只读）：
   R1 难格检出 ≥4/5（corpus-001 5 格）；
   R2 易格检出 ≥循环关历史 且 token/格 ≤1.10×循环关（参考 ab off 20807）；
+     coupon 不评分 → 按阶段 0 预注册 P3：误报格 = 任务终态为疑似产品缺陷（agent_runs.stop_reason
+     前缀），rt 误报率不得高于 ab off / A 冻结件；coupon 计入主判（独立复核 2026-11-30 修正）；
   R3 路由正确率：难判难 ≥4/5 ∧ 易判易 ≥4/5（闸 1+2 合并：有 gate2 取 gate2，否则取 gate1）；
   R4 闸 2 升级格单列检出+token；
   R5 四表+健康（cells 件 four_table.ok + DB 复核）；
@@ -92,6 +94,18 @@ def lane_of(stop_reason: str | None) -> str:
     return "other"
 
 
+def stop_reason_of(conn, tid: int) -> str | None:
+    """最新 agent_runs.stop_reason（只读）——误报格判定与阶段 0 预注册同源。"""
+    row = conn.execute("SELECT stop_reason FROM agent_runs WHERE task_id=? ORDER BY id DESC LIMIT 1",
+                       (tid,)).fetchone()
+    return row["stop_reason"] if row else None
+
+
+def is_fp(stop_reason: str | None) -> bool:
+    """阶段 0 预注册 P3：误报格 = 任务终态为疑似产品缺陷。"""
+    return (stop_reason or "").startswith("疑似产品缺陷")
+
+
 def route_of(conn, tid: int) -> dict:
     row = conn.execute("SELECT id, status, outcome, stop_reason, route_json, prompt_version, "
                        "config_json, ended_ms FROM agent_runs WHERE task_id=? ORDER BY id DESC LIMIT 1",
@@ -138,6 +152,7 @@ def build_cell(conn, d: dict, side: str) -> dict:
     else:
         det = detected_of(d["key"], tid)
     return {"tid": tid, "project": d["key"], "side": side, "lane": lane_of(r.get("stop_reason")),
+            "fp": is_fp(r.get("stop_reason")),
             "detected": det, "detection_rate": (score or {}).get("detection_rate"),
             "gate1": r.get("gate1"), "gate2": r.get("gate2"), "final": r.get("final"),
             "final_decision": r.get("final_decision"), "token": tokens_of(conn, tid),
@@ -169,7 +184,8 @@ def rate(cells: list[dict]) -> dict:
     return {"n": len(cells), "n_scored": len(det), "detected": sum(1 for c in det if c["detected"]),
             "rate": (round(sum(1 for c in det if c["detected"]) / len(det), 3) if det else None),
             "failed_cells": sum(1 for c in cells if c["cell_status"] == "failed"),
-            "fp_rate": round(sum(1 for c in cells if c["cell_status"] == "failed") / len(cells), 3) if cells else None,
+            "fp_cells": sum(1 for c in cells if c["fp"]),
+            "fp_rate": round(sum(1 for c in cells if c["fp"]) / len(cells), 3) if cells else None,
             "tokens_per_cell": (round(sum(toks) / len(toks)) if toks else None)}
 
 
@@ -208,7 +224,11 @@ def main() -> int:
     # ---- R1 ----
     h = rate(hard)
     out = {"R1": {**h, "tids": [c["tid"] for c in hard], "line": "≥4/5",
-                  "pass": bool(h["n"] == 5 and h["detected"] >= 4)}}
+                  "pass": bool(h["n"] == 5 and h["detected"] >= 4),
+                  # lane 口径（stop_reason defect）并列保留，不作主判
+                  "lane_defect": sum(1 for c in hard if c["lane"] == "defect"),
+                  "lane_line": "defect lane ≥4/5",
+                  "lane_pass": bool(h["n"] == 5 and sum(1 for c in hard if c["lane"] == "defect") >= 4)}}
     # ---- R2 ----
     easy_tok = rate(easy)["tokens_per_cell"]
     tok_ratio = round(easy_tok / ref_tok, 4)
@@ -223,25 +243,44 @@ def main() -> int:
         g2off = {x["tid"]: x["detection_rate"] for x in (ab.get("G2", {}).get("per_cell", {}) or {}).get("off", [])}
         off_hist = {"n": len(off_cs), "cells": [
             {"tid": d["task_id"], "status": d["status"], "token": tokens_of(conn, d["task_id"]),
+             "stop_reason": stop_reason_of(conn, d["task_id"]),
              "detection_rate": g2off.get(d["task_id"]) if k == "corpus-003" else None,
              "detected": ((g2off.get(d["task_id"]) is not None and g2off[d["task_id"]] >= 0.2)
                           if k == "corpus-003" else detected_of(k, d["task_id"]))}
             for d in off_cs]}
+        for c in off_hist["cells"]:
+            c["fp"] = is_fp(c["stop_reason"])
         off_det = [c["detected"] for c in off_hist["cells"] if c["detected"] is not None]
         off_hist["detected"] = sum(off_det)
         off_hist["rate"] = round(sum(off_det) / len(off_det), 3) if off_det else None
-        off_hist["fp_rate"] = (round(sum(1 for c in off_hist["cells"] if c["status"] == "failed") / len(off_cs), 3)
-                               if off_cs else None)
+        off_hist["fp_cells"] = sum(1 for c in off_hist["cells"] if c["fp"])
+        off_hist["fp_rate"] = (round(off_hist["fp_cells"] / len(off_cs)) if off_cs else None)
         off_hist["tokens_per_cell"] = (round(sum(c["token"] for c in off_hist["cells"]) / len(off_cs))
                                        if off_cs else None)
+        a_tids = [x["tid"] for x in (p0.get("per_cell", {}).get(k, {}).get("a") or [])]
+        a_fp = sum(1 for t in a_tids if is_fp(stop_reason_of(conn, t)))
         a_hist = {"n": a_arm.get("n"), "detected": a_arm.get("detected"), "rate": a_arm.get("rate"),
-                  "fp_rate": a_arm.get("fp_rate"), "tokens_per_cell": a_arm.get("tokens_per_cell"),
+                  "fp_rate_p0_file": a_arm.get("fp_rate"),
+                  "fp_cells": a_fp, "fp_rate": round(a_fp / len(a_tids), 3) if a_tids else a_arm.get("fp_rate"),
+                  "tokens_per_cell": a_arm.get("tokens_per_cell"),
                   "req_chars": 39, "note": "A 冻结件=39 字泛需求，与 rt 默认需求不同口径，仅作参考"}
         entry = {"rt": cur, "ab_off": off_hist, "A_frozen": a_hist}
         if not cs:
             entry["detected_vs_history"] = None
             entry["pass"] = None
             entry["note"] = "未跑（计划 5 格，0 格落档）"
+        elif k == "coupon-api":
+            # 阶段 0 预注册 P3：干净项目量误报；误报格 = 终态疑似产品缺陷（stop_reason 同源）
+            entry["rule"] = "误报格率 rt ≤ ab off 且 ≤ A 冻结件（阶段 0 预注册 P3 定义，计入主判）"
+            entry["detected_vs_history"] = None
+            entry["fp_vs_history"] = {"rt": f"{cur['fp_cells']}/{cur['n']}",
+                                      "ab_off": f"{off_hist['fp_cells']}/{off_hist['n']}",
+                                      "A_frozen": f"{a_hist['fp_cells']}/{a_hist['n']}",
+                                      "rt_tids": [c["tid"] for c in cs if c["fp"]]}
+            entry["fp_regression_vs_history"] = bool(
+                (cur["fp_rate"] or 0) > (off_hist["fp_rate"] or 0)
+                or (cur["fp_rate"] or 0) > (a_hist["fp_rate"] or 0))
+            entry["pass"] = not entry["fp_regression_vs_history"]
         elif cur["n_scored"] and off_hist["rate"] is not None:
             entry["detected_vs_history"] = {"rt_rate": cur["rate"], "off_rate": off_hist["rate"],
                                             "A_rate": a_hist["rate"]}
@@ -249,20 +288,18 @@ def main() -> int:
         else:
             entry["detected_vs_history"] = None
             entry["pass"] = None
-            entry["note"] = ("项目不评分（coupon 无植入缺陷评分件），'检出'无定义；"
-                             "按阶段 0 判读器口径 fp=status failed 代看：rt fp %s vs off %s / A %s —— 算不算退化待拍板"
-                             % (cur["fp_rate"], off_hist["fp_rate"], a_hist["fp_rate"]))
-            entry["fp_regression_vs_history"] = bool((cur["fp_rate"] or 0) > (off_hist["fp_rate"] or 0)
-                                                     or (cur["fp_rate"] or 0) > (a_hist["fp_rate"] or 0))
+            entry["note"] = "项目不评分且非阶段 0 P3 误报项目，'检出'无定义，不可判"
         per_proj[k] = entry
     tok_part = {"easy_tokens_per_cell": easy_tok, "ref_tokens_per_cell": ref_tok,
                 "ratio": tok_ratio, "line": TOKEN_LINE, "line_value": tok_line_val,
                 "pass": bool(tok_ratio <= TOKEN_LINE)}
     judged = [v["pass"] for v in per_proj.values() if v["pass"] is not None]
+    judged_ex_coupon = [v["pass"] for k_, v in per_proj.items() if k_ != "coupon-api" and v["pass"] is not None]
     out["R2"] = {"per_project": per_proj, "token": tok_part,
                  "pass": bool(judged) and all(judged) and tok_part["pass"],
-                 "pass_if_coupon_fp_counts": bool(judged) and all(judged) and tok_part["pass"]
-                 and not any(v.get("fp_regression_vs_history") for v in per_proj.values()),
+                 # 附注：不含 coupon 误报项时的结论（仅参考，不作裁定）
+                 "pass_excluding_coupon_fp": bool(judged_ex_coupon) and all(judged_ex_coupon) and tok_part["pass"],
+                 "fp_rule": "误报格=agent_runs.stop_reason 以'疑似产品缺陷'开头（阶段 0 预注册 P3）；coupon 计入主判",
                  "note": "20807 为 ab off 臂 16 格（arm 真值 off，剔除 2716）四项目混合均值，无 corpus-001；"
                          "rt 易格组合为 coupon×5+corpus-003×2，同项目参考见 per_project.ab_off"}
     # ---- R3 ----
@@ -279,7 +316,14 @@ def main() -> int:
     g2 = [c for c in cells if c["gate2"]]
     out["R4"] = {"n": len(g2), "cells": [{"tid": c["tid"], "project": c["project"], "gate2": c["gate2"],
                                            "detected": c["detected"], "token": c["token"]} for c in g2],
-                 "pass": None, "note": "无闸 2 升级格 → 无可判样本（12 格全部一轮 stop/pass，闸 2 未触发）"}
+                 "pass": None,
+                 "note": "无闸 2 升级格 → 无可判样本（12 格全部一轮 stop/pass，闸 2 未触发）。"
+                         "闸 2 触发条件（nodes.py:1816-1817 round_no==1 ∧ verdict∉{pass,stop}）供 D5 复议："
+                         "首轮 verdict 由 repair.decide（graph/repair.py:189-249）产出，首轮 exit 0 且覆盖率达标→pass、"
+                         "product_defect 首轮即停→stop，这两类不触发；但首轮'通过但覆盖率未达/未知'→repair_gen、"
+                         "env 类失败→repair_env 仍可触发——按读码，'健康首轮不触发'成立，'结构性不可达'不成立；"
+                         "nodes.py:2033 的 pass/stop 互斥仅限 router·ui-idempotency 支路，非首轮主路径。"
+                         "本批零触发属样本事实（evaluation_rounds 12 格 round 1 verdict 全为 pass/stop），非结构证明。"}
     # ---- R5 ----
     bad = [c["tid"] for c in cells if not (c["four_tables"] and c["db_check"]["ok"]
                                            and c["cell_status"] in ("done", "failed")
@@ -318,6 +362,7 @@ def main() -> int:
                    "date": "2026-11-30", "tag": "rt", "n_cells": len(cells), "hard_n": len(hard), "easy_n": len(easy),
                    "planned_easy": 15, "ran_easy": len(easy), "js_calc_ran": False,
                    "detected_rule": "反事实评分 detection_rate≥0.2（run_g_scoring --no-mutation，标签 rt_t{tid}）；coupon 不评分",
+                   "fp_rule": "误报格=agent_runs.stop_reason 以'疑似产品缺陷'开头（阶段 0 预注册 P3，与 lane 同源）；cells.status 仅保留 failed_cells 作参考",
                    "token_rule": "llm_calls Σ(prompt_tokens+completion_tokens) / 格",
                    "lane_rule": "agent_runs.stop_reason：疑似产品缺陷→defect；预期存疑→dispute；达标→done",
                    "route_rule": "route_json：有 gate2 取 gate2.decision，否则 gate1.decision",
@@ -327,11 +372,11 @@ def main() -> int:
                    "sources": ["cells/scale_rt_*.json", "cells/scale_off_*.json", "ab_judgment.json",
                                "phase0_judgment_5.json", "rt_hard.log", "rt_easy.log", "data/test_agent.db (ro)"]}
     out["notes"] = [
-        "口径待拍板①（R2 coupon）：coupon 不评分，'检出'无定义；按阶段 0 判读器 fp=status failed 代看，rt 2/5（2907/2912，同一断言'订单读回 404 已知演示缺口'，defect lane 条目 basis 无惯例标记）vs ab off 0/2、A 冻结 0/5。是否计为易格退化待拍板；R2.pass 不含此项，R2.pass_if_coupon_fp_counts 含此项。",
+        "R2 coupon 主判（独立复核 2026-11-30 修正）：按阶段 0 预注册 P3 定义，误报格=终态疑似产品缺陷（stop_reason 前缀）；rt 2/5（2907/2912，同一断言'订单读回 404 已知演示缺口'，需求未要求订单读回）vs ab off 0/2、A 冻结 0/5（三臂均按 stop_reason 复算）→ 误报退化，计入主判，R2 不过。不含 coupon 时 corpus-003 2/2=1.0 且 token 1.034× 达标，降为附注 R2.pass_excluding_coupon_fp。",
         "口径待拍板②（R2 token 参考）：20807=ab off 臂 16 格四项目混合均值（coupon×2、corpus-003×4、js×5、go×5，无 corpus-001），rt 易格组合 coupon×5+corpus-003×2；同项目 off 参考 coupon 15872(n=2)、corpus-003 31323(n=5 含 2716)。按卡面字面用 20807。",
         "口径待拍板③（循环关历史需求文本）：A 冻结件 p0a 全部 39 字泛需求；ab off 与 rt 同为项目默认需求（coupon 217 字、corpus-003 860 字）→ R2 检出比较以 ab off 为主，A 仅列参考。",
-        "R3 机制性不过：LOOP_ROUTER_GATE1 阈值 None→闸 1 恒判难；闸 2 只在 verdict∉{pass,stop} 时触发，12 格全部一轮终结→易判易 0/7。设计卡已预告'闸 1 只能分项目不能分格，格级靠闸 2 后验'，本次闸 2 零触发。",
-        "模型：llm_calls.model 12 格全为 deepseek-flash（卡面令 B 写 GLM-5.3）；config_json.llm_profile.model=deepseek-chat 为 profile 记录非实际调用模型，是否影响'令 B 用 GLM-5.3'的口径待拍板。",
+        "R3 机制性不过：LOOP_ROUTER_GATE1 阈值 None→闸 1 恒判难；闸 2 只在 verdict∉{pass,stop} 时触发，12 格全部一轮终结→易判易 0/7。设计卡已预告'闸 1 只能分项目不能分格，格级靠闸 2 后验'，本次闸 2 零触发。闸 2 可达性读码结论见 R4.note（健康首轮不触发，但首轮 repair_gen/repair_env 可触发，非结构性不可达），供 D5 复议。",
+        "模型口径注记：llm_calls.model 12 格全为 deepseek-flash（卡面令 B 写 GLM-5.3）；config_json.llm_profile.model=deepseek-chat 为 profile 记录非实际调用模型，是否影响'令 B 用 GLM-5.3'的口径待拍板。",
         "lane 与检出背离：2904 lane=dispute 但反事实评分 detection_rate=1.0（3 条'无需求依据'失败全部命中 D1/D4/D5）→ D3 按 stop_reason 判 lane 会低估检出。",
         "js-calc 未跑（易格计划 15 实跑 7）；残格 2916（corpus-003，provisioning，2 次调用）排除。",
         "data/reports/e10/wave2_pairs.md 为 KB 臂（E9/E10）口径非循环关，未作循环关历史采用。",
