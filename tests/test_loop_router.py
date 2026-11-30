@@ -1,7 +1,7 @@
 """阶段 2·D5 难度路由闸（MTA_LOOP_ROUTER 默认关）锁测试——全零 LLM、零容器。
 
-1) gate1：阈值 None → 恒判难（宁多开不漏检）；给阈值时泛需求 39 字→hard、契约需求→easy；
-   S3 具体度纯文本可复算。
+1) gate1：阈值 None → 恒判难（宁多开不漏检）；给阈值时泛需求 39 字→hard、真实样例 REQUIREMENT.md→easy
+   （卡面原文「REQUIREMENT.md→easy」，不用手拼契约串）；S3 具体度纯文本可复算。
 2) gate2：coverage_line>0.985 ∧ n_cases>26.5 → hard（AND）；阈值 None → easy；n_cases 与 A1 回测
    同口径（test_case_results 首轮执行结果行数，非 test_cases 定义数）。
 3) strategy 直通：路由开 ∧ 判易 → 不调 run_tool_loop（monkeypatch 断言），返回
@@ -11,10 +11,13 @@
 5) 真实 evaluate 节点驱动：闸 2 拿到本轮解析覆盖率（非 state 键）→ gate2.hard → final=escalated
    → _after_evaluate_agent 路由 diagnose；路由关时 evaluate 返回值无 agent_route 键。
 6) run_scale.arm_loop_enabled：route_json.final 优先，缺列/空回落 flags。
+7) 真实 analyze 节点驱动：index_hit 摘要按 LOOP_ROUTER_ENABLED 门写——关=state/out 都不多出该键
+   （索引闭包/端点路由本身照常）；开=state 与 out 同一份、kind/module/confidence/endpoints_n 四字段齐全。
 """
 import json
 import sqlite3
 import types
+from pathlib import Path
 
 import pytest
 
@@ -26,6 +29,13 @@ from test_agent.store import db
 GENERIC_39 = "测试项目的核心功能：正常输入、边界值、非法输入与错误处理，覆盖主要接口/函数。"
 CONTRACT = "POST /api/coupons 返回 201；金额 ≤0 应返回 400；read_order 按契约返回 200；" \
            "coupon_id 字段必填"
+# 卡面「REQUIREMENT.md→easy」：真实样例项目的需求文件（带端点/字段/状态码），不手拼
+REQ_MD_PATH = (Path(__file__).resolve().parents[1]
+               / "data" / "demo" / "L2场景-coupon-api" / "REQUIREMENT.md")
+
+
+def _requirement_md() -> str:
+    return REQ_MD_PATH.read_text(encoding="utf-8")
 
 
 # ---------------- gate1 ----------------
@@ -46,12 +56,16 @@ def test_gate1_S3具体度_泛需求与契约需求分开():
     assert s_contract["status_codes_per_clause"] > 0 and s_contract["numbers_per_clause"] > 0
 
 
-def test_gate1_给阈值_泛需求难_契约需求易(monkeypatch):
+def test_gate1_给阈值_泛需求难_REQUIREMENT_md易(monkeypatch):
     monkeypatch.setattr(config, "LOOP_ROUTER_GATE1", {"s1_lt": 0.3, "vague_gte": 2})
     r_hard = lr.gate1({"requirement": GENERIC_39, "index_hit": {"kind": "endpoints", "endpoints_n": 7}})
-    r_easy = lr.gate1({"requirement": CONTRACT, "index_hit": {"kind": "module", "confidence": "high"}})
+    req_md = _requirement_md()                       # 真实 REQUIREMENT.md（非手拼契约串）
+    assert "201" in req_md and "404" in req_md and "discount" in req_md, REQ_MD_PATH
+    r_easy = lr.gate1({"requirement": req_md, "index_hit": {"kind": "module", "confidence": "high"}})
     assert r_hard["decision"] == "hard"          # 模糊词 3 ≥2 ∧ 零数字
     assert r_easy["decision"] == "easy"
+    s3 = r_easy["signals"]["S3"]
+    assert s3["vague_words"] == 0 and s3["status_codes_per_clause"] > 0
     assert r_hard["signals"]["S1"] is None       # S1 需索引文档，strategy 节点不可得→如实 None
     assert r_hard["signals"]["S2"]["kind"] == "endpoints" and r_hard["signals"]["S2"]["endpoints_n"] == 7
     assert r_easy["signals"]["S2"]["confidence"] == "high"
@@ -326,6 +340,67 @@ def test_evaluate_路由关_返回值无route键_不调gate2(tmp_path, monkeypat
     assert "agent_route" not in out and "agent_route" not in st
     assert out["coverage_line"] == 0.99                 # 节点本身照常返回覆盖率
     assert builder._after_evaluate_agent({**st, **out}) == "diagnose"   # 关态原逻辑：首轮 repair_gen→diagnose
+
+
+# ---------------- 真实 analyze 节点驱动（A5 修复轮：index_hit 旗标门锁） ----------------
+REQ_ORDER = "测试 order 模块的边界"
+
+
+def _analyze_env(tmp_path, monkeypatch):
+    """真 analyze 节点所需最小环境：tmp 库 + user→order 两模块工作区（需求命中 order）。
+    索引文件落 config.DATA_DIR/index（_index_dir 调用时读），故 DATA_DIR 必须指向 tmp。"""
+    monkeypatch.setattr(config, "DATA_DIR", tmp_path)
+    monkeypatch.setattr(config, "DB_PATH", tmp_path / "t.db")
+    c, tid = _conn_with_cases(tmp_path, 0)
+    ses = c.execute("INSERT INTO agent_sessions(task_id) VALUES (?)", (tid,)).lastrowid
+    c.commit()
+    ws = tmp_path / "ws"
+    (ws / "user").mkdir(parents=True)
+    (ws / "order").mkdir(parents=True)
+    (ws / "user" / "service.py").write_text(
+        "from order.repo import create_order\n\n\ndef place(u):\n    return create_order(u)\n", encoding="utf-8")
+    (ws / "order" / "repo.py").write_text(
+        "def create_order(i):\n    return {'id': 1}\n", encoding="utf-8")
+    return c, tid, ses, ws
+
+
+def _analyze_nodes(c):
+    return make_nodes(GraphDeps(conn=c, runner=None, registry=None, skills={}))
+
+
+def test_analyze_路由关_state与out都无index_hit键_索引路由照常(tmp_path, monkeypatch):
+    """50e46dd 旗标门：LOOP_ROUTER_ENABLED=False 时 analyze 不得写 state["index_hit"]、
+    返回值也不得多出 index_hit（关态逐字节不变）；索引闭包本身不受旗标影响，证明走到了命中分支。"""
+    monkeypatch.setattr(config, "LOOP_ROUTER_ENABLED", False)
+    c, tid, ses, ws = _analyze_env(tmp_path, monkeypatch)
+    st = {"task_id": tid, "session_id": ses, "workspace": str(ws), "requirement": REQ_ORDER}
+    out = _analyze_nodes(c)["analyze"](st)
+    assert "index_hit" not in out, out.get("index_hit")
+    assert "index_hit" not in st, st.get("index_hit")
+    assert out["index_closure"] and out["index_closure"][0] == "order"   # 命中成立
+    assert st["index_closure"] == out["index_closure"]                  # 原有键照旧
+
+
+def test_analyze_路由开_index_hit进state与out_四字段齐全(tmp_path, monkeypatch):
+    monkeypatch.setattr(config, "LOOP_ROUTER_ENABLED", True)
+    c, tid, ses, ws = _analyze_env(tmp_path, monkeypatch)
+    analyze = _analyze_nodes(c)["analyze"]
+    st = {"task_id": tid, "session_id": ses, "workspace": str(ws), "requirement": REQ_ORDER}
+    out = analyze(st)
+    assert st["index_hit"] == {"kind": "module", "module": "order",
+                                "confidence": "high", "endpoints_n": None}
+    assert out["index_hit"] == st["index_hit"]            # 366 教训：必须同时进 out
+    assert set(out["index_hit"]) == {"kind", "module", "confidence", "endpoints_n"}
+    # endpoints 命中：endpoints_n 取 hit["count"]（闸 1 S2 信号）
+    from test_agent.skills import project_index
+    monkeypatch.setattr(project_index, "match_requirement",
+                        lambda idx, req: {"kind": "endpoints", "endpoints": ["GET /a", "POST /b", "GET /c"],
+                                         "count": 3})
+    st2 = {"task_id": tid, "session_id": ses, "workspace": str(ws), "requirement": REQ_ORDER}
+    out2 = analyze(st2)
+    assert out2["index_hit"] == {"kind": "endpoints", "module": None,
+                                  "confidence": None, "endpoints_n": 3}
+    assert out2["index_hit"] is st2["index_hit"]
 
 
 # ---------------- run_scale.arm_loop_enabled ----------------
