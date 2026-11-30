@@ -133,6 +133,8 @@ def spent_so_far(tag: str) -> float:
 
 
 def in_peak() -> bool:
+    if time.strftime("%a") in ("Sat", "Sun"):
+        return False            # 2026-11-28 用户令：周末全天无高峰（1'' 卡 §6 留痕）
     now = time.strftime("%H:%M")
     return any(a <= now < b for a, b in zip(PEAK_START, PEAK_END))
 
