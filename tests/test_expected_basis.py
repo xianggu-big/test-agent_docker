@@ -115,6 +115,23 @@ def test_D1_惯例只降不升():
     assert [r["name"] for r in recs] == ["test_digit2"]
 
 
+# ---- 阶段 3（2026-12-01 设计方案 §7）：关态逐字节不变锁（实现前先立锁） ----
+
+def test_阶段3关态_惯例假设在场_四旗标全关_cases不动(monkeypatch):
+    """gen_tests cases 不变（关态承诺 §7）：D1 入口四旗标全关返回 []，即便 strat 带
+    惯例假设、用例命中靶点且 expected 重叠也一字不改（件②豁免不在此路径，落库前才可能盖章）。"""
+    import copy
+    monkeypatch.delenv("MTA_BASIS_INHERIT", raising=False)
+    monkeypatch.delenv("MTA_HYPOTHESIS", raising=False)
+    monkeypatch.delenv("MTA_CONVENTION_EXEMPT", raising=False)
+    monkeypatch.delenv("MTA_HYP_GATE", raising=False)
+    cases = [_case("test_digit", "has_digit", "模型推断", expected="无数字返回 False")]
+    before = copy.deepcopy(cases)
+    assert _inherit_basis_from_hypotheses(cases, {"hypotheses": _HYPS}) == []
+    assert cases == before
+    assert cases[0]["expected_basis"] == "模型推断" and "basis_source" not in cases[0]
+
+
 def test_D1_端点靶点按路径加方法匹配():
     """含端点路径的靶点只按路径(+方法)匹配：路由函数 setupRouter 每个用例都调，不是判别信息。"""
     tok = hypothesis_target_tokens("main.go::setupRouter DELETE /books/:id 处理器")

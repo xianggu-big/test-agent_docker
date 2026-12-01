@@ -274,6 +274,38 @@ def test_decide_system_diagnose_has_discipline_not_strategy_example():
     assert "evidence_plan" not in s, "strategy 示例不得混入 diagnose"
 
 
+# ---------- 阶段 3（2026-12-01 设计方案 §7）：关态逐字节不变锁（实现前先立锁） ----------
+
+def test_阶段3关态_decide_system逐字公式锁():
+    """四旗标关：strategy/diagnose 两模式系统提示词与旧拼装公式逐字相同（关态承诺 §7）。
+    commit2 给 build_agent_decide_system 加 hyp_sheet 形参后，本锁防关态输出漂移——
+    默认 None 路径必须与旧行为逐字节一致。"""
+    from test_agent.skills.prompt_library import (AGENT_DECIDE_SYSTEM,
+                                                  AGENT_DIAGNOSE_DISCIPLINE,
+                                                  AGENT_DIAGNOSE_FINISH_EXAMPLE,
+                                                  AGENT_DIAGNOSE_FINISH_KEY,
+                                                  AGENT_STRATEGY_FINISH_KEY)
+    expect_strategy = (AGENT_DECIDE_SYSTEM.replace("{mode_extra_key}",
+                                                   AGENT_STRATEGY_FINISH_KEY)
+                       + AGENT_STRATEGY_FINISH_EXAMPLE)
+    assert build_agent_decide_system("strategy") == expect_strategy
+    expect_diagnose = (AGENT_DECIDE_SYSTEM.replace("{mode_extra_key}",
+                                                   AGENT_DIAGNOSE_FINISH_KEY)
+                       + AGENT_DIAGNOSE_DISCIPLINE + AGENT_DIAGNOSE_FINISH_EXAMPLE)
+    assert build_agent_decide_system("diagnose") == expect_diagnose
+
+
+def test_阶段3关态_run_tool_loop默认版本戳与返回结构锁(tmp_path, monkeypatch):
+    """四旗标关：真 run_tool_loop（不传任何新参数）→ 版本戳=模块常量原值 v3、
+    返回六键结构不变、payload 透传（关态承诺 §7：hyp_sheet 默认 None→现行为逐字节不变）。"""
+    from test_agent.skills.prompt_library import AGENT_LOOP_PROMPT_VERSION
+    result, _ = _run(tmp_path, [json.dumps({"action": "finish", "summary": "读完收尾"})],
+                     monkeypatch=monkeypatch)
+    assert result["prompt_version"] == AGENT_LOOP_PROMPT_VERSION == "v3"
+    assert set(result) == {"stop", "steps", "used", "evidence", "payload", "prompt_version"}
+    assert result["stop"] == "goal_met" and result["payload"]["summary"] == "读完收尾"
+
+
 def test_observation_shows_repeat_counts(tmp_path):
     """重复观察惩罚进 obs：重复指纹的计数可见（第 N 次）。"""
     ctx = _ctx(tmp_path)
