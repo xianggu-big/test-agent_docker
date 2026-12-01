@@ -201,6 +201,14 @@ def build_plan_prompt(requirement: str, hotspots: list[dict] | None = None,
 
 MAX_SOURCE_CHARS = 24000  # 被测源码总量上限，防 token 爆炸（24000 字符≈8k token，DeepSeek 64k 上下文内留足生成余量；2026-10-30 H1 实锤 8000 时真实项目只喂到 setup.py，见 docs/真实项目跑测/20261030-H1-python-titlecase-基线.md）
 
+
+def max_source_chars(tier: str | None = None) -> int:
+    """阶段 3·件④ 分层阅读预算（MTA_BUDGET，设计方案-阶段3 §5.2#5）：
+    None/M=24000（现值逐字节不变，M 档及以下不动）；L/XL=48000（提案 §6.2 L 档
+    2 万–10 万行分层阅读；XL 同 L 档预算，另在 gen_tests 收录侧按 strategy_gen_targets
+    靶点文件优先）。"""
+    return 48000 if tier in ("L", "XL") else MAX_SOURCE_CHARS
+
 METHODS = [
     {"name": "等价类划分",
      "skeleton": "将输入域划分为有效/无效等价类，每类取一个代表值：有效类验证正常行为，"

@@ -17,7 +17,10 @@ import ast
 import hashlib
 import json
 import logging
+import os
 import re
+import subprocess
+import sys
 from dataclasses import dataclass, field
 from pathlib import Path
 from typing import Callable
@@ -381,6 +384,226 @@ def _cap_snapshot(ctx: TaskCtx, args: dict) -> CapResult:
     return CapResult(status="ok", summary="快照对比完成", evidence=[ev])
 
 
+# ---------- 阶段 3·件③ 工具乙档最小版（设计方案-阶段3 §4；MTA_TOOL_B 默认关=主链路零引用） ----------
+
+# 参数槽禁用字符（主机执行面约束②：拒路径分隔符与 shell 元字符——无沙箱兜底的硬边界）
+_TOOL_ARG_FORBIDDEN = ("/", "\\", ";", "&", "|", "`", "$", ">", "<", "\n", "\r",
+                       "'", '"', "!", "#", "~", "*", "?", "{", "}", "(", ")")
+
+
+def _tool_b_task_states(ctx: TaskCtx) -> dict:
+    """任务级启用/禁用态（tool_installations 最新行；写入方=canary_or_disable/违规记账）。"""
+    try:
+        rows = ctx.conn.execute(
+            """SELECT catalog_id, status FROM tool_installations
+               WHERE task_id=? ORDER BY id""", (ctx.task_id,)).fetchall()
+    except Exception:            # noqa: BLE001 —— conn 不可得=无任务级记忆（仅本次调用态）
+        return {}
+    out: dict[str, str] = {}
+    for r in rows:
+        out[r["catalog_id"]] = r["status"]   # 后行覆盖前行=最新态
+    return out
+
+
+def _tool_b_applies(entry: dict, lang: str) -> bool:
+    """语言/applies 匹配（确定性：项目语言 × 目录条目；"*" 恒过）。"""
+    for key in ("languages", "applies"):
+        v = entry.get(key)
+        if key == "applies" and isinstance(v, dict):
+            v = v.get("languages")
+        if v is None:
+            continue
+        langs = [str(x).lower() for x in v]
+        if not ("*" in langs or lang in langs):
+            return False
+    return True
+
+
+def _tool_b_select(entries: list[dict], lang: str, enabled_ids=frozenset(),
+                   disabled_ids=frozenset(), max_n: int = 2) -> list[dict]:
+    """目录白名单过滤+任务内启用上限（纯函数便于单测）：
+    status∈(verified,active) ∧ kind=local-script ∧ 语言/applies 匹配 ∧ 本任务未禁用；
+    已启用（canary 过=installed）条目优先保留，其余按目录序补足到 TOOL_B_MAX_PER_TASK。"""
+    keep, rest = [], []
+    for e in entries:
+        if e.get("status") not in ("verified", "active"):
+            continue
+        if e.get("kind") != "local-script":
+            continue
+        if e.get("id") in disabled_ids:
+            continue
+        if not _tool_b_applies(e, lang):
+            continue
+        (keep if e.get("id") in enabled_ids else rest).append(e)
+    return (keep + rest)[:max(0, int(max_n))]
+
+
+def _validate_tool_b_args(entry: dict, args: dict) -> str | None:
+    """主机执行面约束②：args_schema 校验——未知键拒绝/必填齐/类型与枚举/长度/pattern/
+    字符集（拒路径分隔符与 shell 元字符、拒前导 '-'、拒空串、拒 '..'）。None=通过。"""
+    schema = entry.get("args_schema") or {}
+    props = schema.get("properties") or {}
+    if not isinstance(args, dict):
+        return "args 必须是对象"
+    for k in args:
+        if k not in props:
+            return f"未知参数键：{k}"
+    for k in (schema.get("required") or []):
+        if k not in args:
+            return f"缺必填参数：{k}"
+    for k, v in args.items():
+        spec = props.get(k) or {}
+        if isinstance(v, bool) or not isinstance(v, (str, int)):
+            return f"参数 {k} 类型必须是字符串/整数"
+        s = str(v)
+        subcmds = entry.get("subcommands")
+        if subcmds and k == "subcommand" and s not in subcmds:
+            return f"子命令不在白名单内：{s[:40]}"
+        enum = spec.get("enum")
+        if enum and s not in [str(x) for x in enum]:
+            return f"参数 {k} 不在枚举白名单内：{s[:40]}"
+        if len(s) > int(spec.get("maxLength") or 120):
+            return f"参数 {k} 超长（>{spec.get('maxLength') or 120}）"
+        if not s:
+            return f"参数 {k} 为空串"
+        if s.startswith("-"):
+            return f"参数 {k} 禁止前导 '-'（防 flag 注入）"
+        if ".." in s:
+            return f"参数 {k} 禁止 '..'"
+        for ch in _TOOL_ARG_FORBIDDEN:
+            if ch in s:
+                return f"参数 {k} 含禁用字符（路径分隔符/shell 元字符）：{ch!r}"
+        pat = spec.get("pattern")
+        if pat and not re.fullmatch(pat, s):
+            return f"参数 {k} 不匹配约束 {pat}"
+    return None
+
+
+def _tool_b_argv(entry: dict, args: dict) -> list[str]:
+    """主机执行面约束①：固定模板 argv=entrypoint+子命令白名单+参数槽
+    （键序=目录 schema 序，防同义重排绕指纹；模型提供不了模板外任何 token）。"""
+    from .plugin_manager import ROOT_SRC
+    script = str((ROOT_SRC / (entry.get("source") or {}).get("path", "")).resolve())
+    argv = [sys.executable, script]
+    if entry.get("subcommands"):
+        argv.append(str(args.get("subcommand") or entry["subcommands"][0]))
+    props = (entry.get("args_schema") or {}).get("properties") or {}
+    for k in props:
+        if k == "subcommand":
+            continue
+        if k in args:
+            argv.extend([f"--{k}", str(args[k])])
+    return argv
+
+
+def _tool_b_disable_task(ctx: TaskCtx, entry: dict, reason: str) -> None:
+    """主机执行面约束⑤：违规记账（tool_installations task 级 failed 行=本任务禁用
+    标记——菜单过滤与 handler 拒绝共同依据；全局 status 仍人工 set_status）。"""
+    try:
+        ctx.conn.execute(
+            """INSERT INTO tool_installations(task_id, catalog_id, version, status,
+                                              installed_at, verify_report)
+               VALUES (?,?,?,'failed',datetime('now'),?)""",
+            (ctx.task_id, entry["id"], entry.get("version") or "1.0.0",
+             f"tool_b_violation: {reason}"[:2000]))
+        ctx.conn.commit()
+    except Exception as e:       # noqa: BLE001 —— 记账失败不炸主链路（下次仍被校验拦）
+        log.warning("tool_b 违规记账失败: %s", e)
+
+
+def _tool_b_invoke(entry: dict, ctx: TaskCtx, args: dict) -> CapResult:
+    """件③ handler：金丝雀（任务内首次调用前）→ 参数校验 → 固定模板 argv 平台侧执行。
+    主机执行面五条安全约束（设计方案-阶段3 §4.3）：①argv 固定模板（entrypoint+子命令
+    白名单，模型只填参数槽）②args_schema 校验拒注入 ③shell=False、cwd=ROOT_SRC 只读
+    ④超时≤60s 输出截断 ⑤违规→本任务禁用+记账。不进任务容器、不触网（§4.1 范围收缩）。"""
+    from .plugin_manager import ROOT_SRC, canary_or_disable
+    states = _tool_b_task_states(ctx)
+    if states.get(entry["id"]) == "failed":
+        return CapResult(status="denied",
+                         summary=f"{entry['id']} 本任务已禁用（金丝雀/违规记账）",
+                         diagnostics=[{"code": "TOOL_B_DISABLED", "message": entry["id"]}])
+    if states.get(entry["id"]) != "installed":
+        rep = canary_or_disable(ctx.conn, entry, ctx.task_id)
+        if not rep.get("ok"):
+            return CapResult(status="denied",
+                             summary=f"金丝雀未过，本任务禁用：{rep.get('detail', '')[:120]}",
+                             diagnostics=[{"code": "TOOL_B_CANARY_FAIL",
+                                           "message": str(rep.get("detail") or "")[:300]}])
+    err = _validate_tool_b_args(entry, args)
+    if err:
+        _tool_b_disable_task(ctx, entry, f"args 校验拒绝：{err}")
+        return CapResult(status="denied", summary=f"参数违规，本任务禁用：{err}",
+                         diagnostics=[{"code": "TOOL_B_ARG_VIOLATION", "message": err[:300]}])
+    src = entry.get("source") or {}
+    script = (ROOT_SRC / src.get("path", "")).resolve()
+    if not script.exists():
+        return CapResult(status="failed", summary=f"工具脚本不存在：{src.get('path')}")
+    try:
+        script.relative_to(Path(ROOT_SRC).resolve())
+    except ValueError:
+        _tool_b_disable_task(ctx, entry, "工具脚本越出 scripts/plugins 锚点")
+        return CapResult(status="denied",
+                         summary="工具脚本越出 scripts/plugins 锚点（本任务禁用）",
+                         diagnostics=[{"code": "TOOL_B_PATH_ESCAPE",
+                                       "message": str(src.get("path") or "")}])
+    argv = _tool_b_argv(entry, args)
+    timeout_s = min(int(entry.get("timeout_s") or 60), 60)   # 约束④：≤60s
+    try:
+        env = {**os.environ, "PYTHONPATH": str(ROOT_SRC), "PYTHONIOENCODING": "utf-8"}
+        r = subprocess.run(argv, capture_output=True, text=True, shell=False,
+                           cwd=str(ROOT_SRC), timeout=timeout_s, check=False, env=env)
+    except subprocess.TimeoutExpired:
+        return CapResult(status="timeout", summary=f"工具执行超时 {timeout_s}s（真终止）")
+    from .plugin_runtime import _parse_output   # 输出协议归一同源（插件运行时同款）
+    res = _parse_output(entry, r.returncode, r.stdout or "", r.stderr or "")
+    body = (f"exit={r.returncode}\n--- stdout（超时上限 {timeout_s}s，截断保留）---\n"
+            f"{(r.stdout or '')[:4000]}\n--- stderr ---\n{(r.stderr or '')[:2000]}")
+    safe = re.sub(r"[^A-Za-z0-9_.-]", "_", entry["id"])
+    res.evidence = [_evidence_file(ctx, "tool_b_out", f"tool_b_{safe}.txt", body)]
+    res.excerpt = ((r.stdout or "") or (r.stderr or ""))[-1500:]
+    return res
+
+
+def _tool_b_capability(entry: dict) -> Capability:
+    """目录条目 → Capability（id=tool_<id>，R0 observe，无容器——diagnose 只读模式也可用）。"""
+    schema = entry.get("args_schema") or {}
+    props = {}
+    for k, spec in (schema.get("properties") or {}).items():
+        prop = dict(spec) if isinstance(spec, dict) else {"type": "string"}
+        prop.setdefault("type", "string")
+        props[k] = prop
+    inputs_schema = {"type": "object", "properties": props,
+                     "required": list(schema.get("required") or []),
+                     "additionalProperties": False}
+
+    def _h(c: TaskCtx, a: dict) -> CapResult:
+        return _tool_b_invoke(entry, c, dict(a or {}))
+
+    return Capability(
+        id=f"tool_{entry['id']}", version=entry.get("version") or "1.0.0",
+        kind="observe", languages=entry.get("languages") or ["*"],
+        description=f"[工具乙档 {entry.get('status')}] {entry.get('pain_point') or entry['id']}",
+        inputs_schema=inputs_schema, evidence_kinds=["tool_b_out"],
+        permissions={"fs": ["workspace_read", "test_artifacts_write"],
+                     "network": "none", "secrets": []},
+        risk="R0", timeout_s=60, handler=_h, needs_container=False)
+
+
+def _tool_b_capabilities(ctx: TaskCtx) -> list[Capability]:
+    """件③ 菜单分支：catalog.json → 白名单工具 Capability。
+    过滤=status∈(verified,active) ∧ kind=local-script ∧ 语言/applies 匹配 ∧
+    本任务未禁用 ∧ 任务内启用数<TOOL_B_MAX_PER_TASK（已启用条目优先保留）。"""
+    from .plugin_manager import load_catalog
+    entries = load_catalog()
+    states = _tool_b_task_states(ctx)
+    enabled = {cid for cid, st in states.items() if st == "installed"}
+    disabled = {cid for cid, st in states.items() if st == "failed"}
+    picked = _tool_b_select(entries, (ctx.primary_language or "").lower(),
+                            enabled_ids=enabled, disabled_ids=disabled,
+                            max_n=config.TOOL_B_MAX_PER_TASK)
+    return [_tool_b_capability(e) for e in picked]
+
+
 def _build_capabilities(ctx: TaskCtx) -> list[Capability]:
     """十二项 MVP 能力（设计稿 §3.1 表；schema=实施附录件 4 实文）。"""
     schemas = {
@@ -479,6 +702,13 @@ def _build_capabilities(ctx: TaskCtx) -> list[Capability]:
         caps.append(mk("test.snapshot", "execute", ["*"], "快照对比（黄金基线 oracle）",
                        ["snapshot"], "R0", 120, _cap_snapshot,
                        needs_container=True))
+    if getattr(config, "TOOL_B_ENABLED", False):
+        # 阶段 3·件③（设计方案-阶段3 §4.3#1）：工作区内白名单工具入菜单
+        # （目录异常=仅内置能力，诚实空态——同 plugin_runtime.catalog_capabilities 口径）
+        try:
+            caps.extend(_tool_b_capabilities(ctx))
+        except Exception as e:       # noqa: BLE001
+            log.warning("工具乙档加载失败（%s: %s）", type(e).__name__, e)
     return caps
 
 

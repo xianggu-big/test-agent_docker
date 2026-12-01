@@ -204,6 +204,55 @@
       "fixtures": [],
       "status": "candidate",
       "pain_point": "PHP 变异白盒缺（W5）"
+    },
+    {
+      "id": "tool.defect.evidence",
+      "version": "1.0.0",
+      "kind": "local-script",
+      "source": {
+        "type": "local-script",
+        "path": "scripts/plugins/defect_evidence.py"
+      },
+      "digest": "",
+      "license": "MIT",
+      "languages": ["*"],
+      "applies": {"languages": ["*"]},
+      "entrypoint": "scripts/plugins/defect_evidence.py",
+      "subcommands": ["evidence", "demo"],
+      "args_schema": {
+        "type": "object",
+        "properties": {
+          "subcommand": {"type": "string", "enum": ["evidence", "demo"]},
+          "task_id": {"type": "string", "maxLength": 12, "pattern": "[0-9]+"}
+        },
+        "required": ["subcommand"],
+        "additionalProperties": false
+      },
+      "permissions": {"fs": ["workspace_read", "test_artifacts_write"], "network": "none", "secrets": []},
+      "fixtures": [
+        {
+          "name": "happy_path",
+          "cmd": ["python", "{entrypoint}", "demo", "happy"],
+          "expect_exit": 0,
+          "expect_contains": "ok"
+        },
+        {
+          "name": "known_bad",
+          "cmd": ["python", "{entrypoint}", "demo", "missing"],
+          "expect_exit": 2,
+          "expect_contains": "E_NO_TASK"
+        },
+        {
+          "name": "edge_empty",
+          "cmd": ["python", "{entrypoint}", "demo", "empty"],
+          "expect_exit": 0,
+          "expect_contains": "zero failures"
+        }
+      ],
+      "status": "verified",
+      "pain_point": "diagnose 循环缺「查历史失败证据」的确定性入口（件③目录首条目打底：defect_analysis.collect_failure_evidence 的只读 CLI 包装，零 LLM）",
+      "note": "件③（MTA_TOOL_B）专用条目：kind=local-script、digest 留空=local-script 源在仓库版本控制内；三类 fixture 2026-12-01 手工跑过（happy/missing/empty 全过）后标 verified；plugin_runtime 不拾取（digest 空）——只经 MTA_TOOL_B 白名单入菜单",
+      "updated_at": "2026-12-01T05:40:28Z"
     }
   ]
 }

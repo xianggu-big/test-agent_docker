@@ -3,6 +3,7 @@
 原则：所有可调参数集中在这里；做实验时只改这里，不散落魔数。
 实验预注册纪律：进入实验阶段后以下预算值冻结，中途不得修改。
 """
+import json
 import os
 from pathlib import Path
 
@@ -281,6 +282,32 @@ LOOP_ROUTER_HYP_GATE = {"vague_gte": 1,           # S3.vague_words ≥ 此值 �
 # 确定性改标 expected_basis='惯例'（basis_source.kind=convention_exempt）→ 下游
 # UNFOUNDED_BASIS 命中 → lane=dispute，不进缺陷清单。调用顺序在 D8/D1 之后（豁免最后盖章）。
 CONVENTION_EXEMPT_ENABLED = _flag("MTA_CONVENTION_EXEMPT", False)
+# —— 阶段 3·件③ 工具乙档最小可运行版（2026-12-01 设计方案-阶段3 §4；默认关=能力菜单零新增） ——
+# 工作区内白名单工具：catalog.json 条目 kind=local-script、status∈(verified,active)、语言/applies
+# 匹配、任务内未禁用且已启用数<TOOL_B_MAX_PER_TASK 才入菜单（Capability id=tool_<id>，R0 observe）。
+# 主机执行面五条安全约束（§4.3，硬性前置）：①argv 固定模板（entrypoint+子命令白名单）
+# ②args_schema 校验拒路径分隔符与 shell 元字符 ③shell=False cwd=ROOT_SRC 只读
+# ④超时≤60s 输出截断 ⑤违规→本任务禁用+记账——缺任一条不得翻开本旗标。
+TOOL_B_ENABLED = _flag("MTA_TOOL_B", False)
+TOOL_B_MAX_PER_TASK = int(os.environ.get("MTA_TOOL_B_MAX_PER_TASK", "2") or 2)
+# —— 阶段 3·件④ 体量预算与分层阅读（2026-12-01 设计方案-阶段3 §5；默认关=主链路逐字节不变） ——
+# 分档阈值=重设计提案 §6.2「范围内代码」列（S≤2千行/M 2千–2万/L 2万–10万/XL>10万，
+# 阈值实现在 size_profile.profile）；S 档四值=现 AGENT_LOOP_* 常量（关态与 S 档等价）；
+# max_seconds 各档维持 600（提案 §6.2 表只变步数/token/观察步，秒预算未变）。
+# env MTA_BUDGET_TABLE=整体覆盖 JSON（标定实验用；非法 JSON=诚实回退默认表不炸导入）。
+AGENT_LOOP_BUDGET_ENABLED = _flag("MTA_BUDGET", False)
+AGENT_LOOP_BUDGET_TIERS = {
+    "S":  {"max_steps": 8,  "max_tokens": 30000,  "max_seconds": 600, "observe_cap": 3},
+    "M":  {"max_steps": 16, "max_tokens": 80000,  "max_seconds": 600, "observe_cap": 8},
+    "L":  {"max_steps": 32, "max_tokens": 200000, "max_seconds": 600, "observe_cap": 16},
+    "XL": {"max_steps": 48, "max_tokens": 300000, "max_seconds": 600, "observe_cap": 24},
+}
+try:
+    _budget_table = json.loads(os.environ.get("MTA_BUDGET_TABLE", "") or "")
+    if isinstance(_budget_table, dict) and _budget_table:
+        AGENT_LOOP_BUDGET_TIERS = _budget_table
+except ValueError:
+    pass   # 非法 JSON=回退默认表（诚实降级）
 # V4（宏观稿附录 B 对码实锤 nodes.py:1049 l4 误用 L3 开关）：独立 L4 开关，
 # 默认 False=现状逐字节不变（此前 l4 路线随 LEVELS_L3_ENABLED 联动）
 LEVELS_L4_ENABLED = _flag("MTA_LEVELS_L4", False)

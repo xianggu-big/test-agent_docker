@@ -229,6 +229,29 @@ def verify_entry(conn, entry: dict, runner, container) -> dict:
             else "存在失败 fixture（保持 candidate）"}
 
 
+def canary_or_disable(conn, entry: dict, task_id: int) -> dict:
+    """阶段 3·件③ 金丝雀（设计方案-阶段3 §4.2/§4.3#2）：任务内首次调用前
+    verify_entry 自检（三类 fixture 契约样例）。失败 → 只降本任务可见性
+    （tool_installations 记 task 级 failed 行=菜单过滤与 handler 拒绝的依据）+记账，
+    绝不动目录全局 status（全局降级仍人工 set_status——Agent 永远无权）。
+    返回 {"ok": bool, "detail": str}。"""
+    if (entry.get("source") or {}).get("type") != "local-script":
+        return {"ok": False, "detail": "canary 仅支持 local-script 型条目"}
+    try:
+        rep = verify_entry(conn, entry, None, None)
+    except Exception as e:      # noqa: BLE001 —— 自检异常=金丝雀失败（fail-closed）
+        rep = {"ok": False, "detail": f"{type(e).__name__}: {str(e)[:200]}"}
+    status = "installed" if rep.get("ok") else "failed"
+    conn.execute(
+        """INSERT INTO tool_installations(task_id, catalog_id, version, status,
+                                          installed_at, verify_report)
+           VALUES (?,?,?,?,datetime('now'),?)""",
+        (task_id, entry["id"], entry["version"], status,
+         f"canary: {rep.get('detail') or ''}"[:2000]))
+    conn.commit()
+    return {"ok": bool(rep.get("ok")), "detail": str(rep.get("detail") or "")[:300]}
+
+
 def set_status(conn, catalog_id: str, status: str, by: str = "admin") -> dict:
     """目录状态机（推广/回滚/停用——人工动作）。Agent 永远无权调用。"""
     if status not in _STATUSES:

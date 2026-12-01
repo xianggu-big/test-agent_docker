@@ -1357,6 +1357,7 @@ def make_nodes(deps: GraphDeps) -> dict:
             "endpoint_gaps": state.get("index_endpoint_gaps") or [],
             "agent_diagnosis": state.get("agent_diagnosis"),
             "agent_strategy": state.get("agent_strategy"),   # AL-6：目标传给生成提示词
+            "agent_size_profile": state.get("agent_size_profile"),  # 阶段 3·件④：分层阅读 tier（关态恒 None=行为不变）
             "coverage_gaps": (state.get("per_file") or [])
                              if config.COVERAGE_FEEDBACK_ENABLED else [],  # ①缺口回灌（V4 开关）
             "coverage_target": state.get("coverage_target"),

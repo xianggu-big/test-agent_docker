@@ -373,6 +373,45 @@ def part1_completion() -> list[Item]:
     gc_src = (ROOT / "scripts" / "grade_corpus.py").read_text(encoding="utf-8")
     for anchor in ("def split_planted", "def compute_metrics", "--recompute"):
         (ok if anchor in gc_src else miss)(f"grade_corpus『{anchor}』", "decoy 协议锚点缺失")
+
+    # 18) 阶段 3·件③④（2026-12-01 设计方案-阶段3 §8.1）：新旗标默认关 + 零引用静态探针
+    for key in ("TOOL_B_ENABLED", "AGENT_LOOP_BUDGET_ENABLED"):
+        v = getattr(config, key, None)
+        (ok if v is False else miss)(f"config.{key}", f"默认值={v}（应为 False）")
+
+    import ast as _ast
+
+    def _names_in(node):
+        # Name 标识符 + 字符串常量（getattr(config, "X", ...) 的旗标名在常量里）
+        out = set()
+        for n in _ast.walk(node):
+            if isinstance(n, _ast.Name):
+                out.add(n.id)
+            elif isinstance(n, _ast.Constant) and isinstance(n.value, str):
+                out.add(n.value)
+        return out
+
+    an_tree = _ast.parse((ROOT / "test_agent" / "graph" / "agent_nodes.py")
+                         .read_text(encoding="utf-8"))
+    strat = next(n for n in _ast.walk(an_tree)
+                 if isinstance(n, _ast.FunctionDef) and n.name == "strategy_node")
+    guards = [n for n in _ast.walk(strat) if isinstance(n, _ast.If)
+              and "AGENT_LOOP_BUDGET_ENABLED" in _names_in(n.test)]
+    guarded = any({"size_profile_of", "budget_for"} <= _names_in(g) for g in guards)
+    (ok if (len(guards) == 1 and guarded) else miss)(
+        "件④·strategy_node 零引用守卫",
+        "budget_for/size_profile_of 必须只在 MTA_BUDGET 守卫块内（关态零引用）")
+
+    cap_tree = _ast.parse((ROOT / "test_agent" / "skills" / "capabilities.py")
+                          .read_text(encoding="utf-8"))
+    build_fn = next(n for n in _ast.walk(cap_tree)
+                    if isinstance(n, _ast.FunctionDef) and n.name == "_build_capabilities")
+    tb_guards = [n for n in _ast.walk(build_fn) if isinstance(n, _ast.If)
+                 and "TOOL_B_ENABLED" in _names_in(n.test)]
+    tb_guarded = any("_tool_b_capabilities" in _names_in(g) for g in tb_guards)
+    (ok if (len(tb_guards) == 1 and tb_guarded) else miss)(
+        "件③·_build_capabilities 零引用守卫",
+        "_tool_b_capabilities 必须只在 MTA_TOOL_B 守卫块内（关态菜单零新增）")
     return out
 
 
@@ -526,6 +565,35 @@ def part3_probes() -> list[Item]:
     (probe_ws / "test_mod.py").write_text("def t():\n    assert True\n", encoding="utf-8")
     mods = [p.name for p in mk.source_modules(probe_ws)]
     check("M·source_modules 跳过测试文件", mods == ["mod.py"], f"{mods}")
+
+    # —— 阶段 3·件③④边界（2026-12-01 设计方案-阶段3 §8.1）——
+    from test_agent.skills.prompt_library import max_source_chars
+    from test_agent.skills.size_profile import budget_for, profile as size_profile
+    check("件④·S 档四值=现 AGENT_LOOP_* 常量（关态等价）",
+          budget_for("S") == {"max_steps": config.AGENT_LOOP_MAX_STEPS,
+                              "max_tokens": config.AGENT_LOOP_MAX_TOKENS,
+                              "max_seconds": config.AGENT_LOOP_MAX_SECONDS,
+                              "observe_cap": config.AGENT_LOOP_OBSERVE_CAP},
+          f"{budget_for('S')}")
+    check("件④·未知档回落 S（宁现值不炸）",
+          budget_for(None) == budget_for("S") and budget_for("junk") == budget_for("S"),
+          "None/junk → S")
+    check("件④·max_source_chars 分档（None/M=24000 现值，L/XL=48000）",
+          max_source_chars(None) == 24000 and max_source_chars("M") == 24000
+          and max_source_chars("L") == 48000 and max_source_chars("XL") == 48000,
+          "M 及以下不动，L/XL 生效")
+    sz_ws = _tmp_ws()
+    (sz_ws / "a.py").write_text("x = 1\n" * 2500, encoding="utf-8")
+    sz = size_profile(sz_ws)
+    check("件④·画像零 LLM 分档（2500 行→M）",
+          sz["tier"] == "M" and sz["files"] == 1 and sz["lines"] == 2500,
+          f"tier={sz['tier']} lines={sz['lines']}")
+    from test_agent.skills import plugin_manager as _pm
+    check("件③·canary 拒绝非 local-script（只降本任务可见性的前置口径）",
+          _pm.canary_or_disable(None, {"id": "x", "version": "1.0",
+                                       "source": {"type": "pypi-like", "pkg": "x"}},
+                                0)["ok"] is False,
+          "仅 local-script 可金丝雀")
     return out
 
 

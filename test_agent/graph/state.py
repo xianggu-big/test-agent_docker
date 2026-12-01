@@ -78,6 +78,8 @@ class TaskState(TypedDict, total=False):
                                      # policy_deadlock/hard_error
     agent_route: dict               # 阶段 2·D5 难度路由：{gate1:{...}, gate2:{...}|缺, final:"loop"|"fixed"|"escalated"}
                                      # （路由模式专用；旗标关时键恒缺=行为不变；必须声明=366 教训）
+    agent_size_profile: dict        # 阶段 3·件④ 体量画像 {tier,files,lines,...}（MTA_BUDGET；
+                                    # strategy 产出→generate 分层阅读用；必须声明=366 教训）
     # —— 运行级账本（学院达标 T2，2026-11-25）：start_run 建 run 行后注入 init/会话产物，
     #    report 消费 run_started_ms 算 duration_ms。
     #    必须声明：未声明键被 LangGraph schema 过滤=366/two_stage_rebuild/agent_prompt_version

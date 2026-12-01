@@ -139,10 +139,23 @@ def make_agent_nodes(deps):
         if hyp_route is not None:
             # 366 教训同款：读数进 ctx 快照（节点内可观测；不进图 state，不改图拓扑）
             ctx.state_snapshot["hyp_gate"] = hyp_route
-        budget = {"max_steps": config.AGENT_LOOP_MAX_STEPS,
-                  "max_tokens": config.AGENT_LOOP_MAX_TOKENS,
-                  "max_seconds": config.AGENT_LOOP_MAX_SECONDS,
-                  "observe_cap": config.AGENT_LOOP_OBSERVE_CAP}   # v1.1：观察子预算
+        # —— 阶段 3·件④ 体量画像与预算（MTA_BUDGET 默认关；设计方案-阶段3 §5.2#3）——
+        #    零 LLM 画像（os.walk+行数，size_profile.profile）→ tier → budget_for(tier)；
+        #    画像进 ctx 快照（观察段渲染体量行/勘察笔记）+ out（366 教训跨节点传输，
+        #    generate 侧分层阅读用；state.py 已声明 agent_size_profile，未声明=被过滤）。
+        #    关态走原 config 常量分支逐字节保留；诊断预算不在本卡（§5.3）。
+        size_profile: dict | None = None
+        if getattr(config, "AGENT_LOOP_BUDGET_ENABLED", False):
+            from ..skills.size_profile import budget_for, profile as size_profile_of
+            size_profile = size_profile_of(ctx.workspace,
+                                           state.get("index_scope_paths") or None)
+            ctx.state_snapshot["agent_size_profile"] = size_profile
+            budget = budget_for(size_profile.get("tier"))
+        else:
+            budget = {"max_steps": config.AGENT_LOOP_MAX_STEPS,
+                      "max_tokens": config.AGENT_LOOP_MAX_TOKENS,
+                      "max_seconds": config.AGENT_LOOP_MAX_SECONDS,
+                      "observe_cap": config.AGENT_LOOP_OBSERVE_CAP}   # v1.1：观察子预算
         result = run_tool_loop(deps, ctx, goal=state.get("requirement") or "",
                                mode="strategy", budget=budget, phase="agent_strategy",
                                loop_no=1, **hyp_sheet_arg)
@@ -178,6 +191,10 @@ def make_agent_nodes(deps):
                 out["agent_route"]["hyp_gate"] = hyp_route
             else:
                 out["agent_route"] = {"final": "loop", "hyp_gate": hyp_route}
+        if size_profile is not None:
+            # 阶段 3·件④：体量画像随 out 跨节点（分层阅读 gen 侧从 state 读；
+            # state.py 已声明 agent_size_profile，未声明=LangGraph 过滤=366 教训）
+            out["agent_size_profile"] = size_profile
         return out   # 366 教训：跨节点键必须进返回值（strategy 只读 state 的写入方就是这里）
 
     def diagnose_node(state: dict) -> dict:

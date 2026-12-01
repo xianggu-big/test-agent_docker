@@ -175,12 +175,18 @@ def _execute_capability(deps, ctx: TaskCtx, cap, args: dict) -> tuple[CapResult,
 def build_observation(ctx: TaskCtx, goal: str, mode: str, menu: list[dict],
                       recent_evidence: list[dict], budget: dict,
                       used: dict, repeat_fps: dict | None = None,
-                      pre_evidence: list[str] | None = None) -> str:
+                      pre_evidence: list[str] | None = None,
+                      full_evidence: list[dict] | None = None) -> str:
     """观察包（token 封顶）：目标+任务上下文+菜单+近期证据+剩余预算。
     AL-1（2026-11-26 设计 F-AL1）：证据渲染成"头行+缩进的正文摘录"——模型看得见
     自己取证的内容（检查报告 C1 盲跑根因）；摘录按模式截断（strategy 1500/diagnose 1200）。
     超上限只裁证据正文中段，"## 输出"及之后的指令段永远完整（此前整包硬截会把尾部指令截掉）。
-    AL-2：pre_evidence=诊断开工即有的失败摘要（第 0 号证据，单列一节）。"""
+    AL-2：pre_evidence=诊断开工即有的失败摘要（第 0 号证据，单列一节）。
+    阶段 3·件④（MTA_BUDGET，设计方案-阶段3 §5.2#4/#6）：state_snapshot 有
+    agent_size_profile 键 → 任务上下文加"体量="行（无键不渲染=关态逐字节不变）；
+    full_evidence=全程证据（调用方传 run 循环的完整 evidence 列表）∧ MTA_BUDGET 开
+    ∧ tier≥L → 近期证据上方加"勘察笔记"段（每条 step+capability+status+summary[:100]，
+    封顶 15 条丢最旧，零 LLM 由既有 evidence 拼装；S/M 档维持 recent_evidence 现状）。"""
     snap = ctx.state_snapshot or {}
     exc_cap = 1500 if mode == "strategy" else 1200
 
@@ -204,18 +210,38 @@ def build_observation(ctx: TaskCtx, goal: str, mode: str, menu: list[dict],
     for i, p in enumerate(pre_evidence or []):
         pre_lines.append(f"- 摘要[{i}] " + _clip_body(p, exc_cap).replace("\n", "\n  "))
 
+    # —— 阶段 3·件④：体量行（有画像键才渲染，关态无键=输出逐字节不变）——
+    prof = snap.get("agent_size_profile")
+    size_line = ""
+    if isinstance(prof, dict) and prof.get("tier"):
+        size_line = (f"体量={prof.get('tier')}（files={prof.get('files')} "
+                     f"lines={prof.get('lines')}）\n")
+    # —— 阶段 3·件④：勘察笔记（只 MTA_BUDGET∧tier≥L 开；零 LLM 拼装既有 evidence）——
+    scout_text = ""
+    if (full_evidence and getattr(config, "AGENT_LOOP_BUDGET_ENABLED", False)
+            and isinstance(prof, dict) and str(prof.get("tier") or "") in ("L", "XL")):
+        heads = [f"- step{e.get('step')} {e.get('capability')}={e.get('status')}: "
+                 f"{(e.get('summary') or '')[:100]}" for e in full_evidence]
+        dropped = len(heads) - 15
+        if dropped > 0:
+            heads = [f"- …（丢最旧 {dropped} 条）"] + heads[-15:]
+        scout_text = ("## 勘察笔记（全程证据头行摘要，封顶 15 条丢最旧）\n"
+                      + "\n".join(heads) + "\n\n")
+
     def _assemble(ev_text: str) -> str:
         obs = (
             f"## 目标\n{goal[:600]}\n\n"
             f"## 任务上下文\n语言={ctx.primary_language} 工作区={ctx.workspace.name} "
             f"轮次={snap.get('round_no')} 冻结={snap.get('verify_mode')} 静态={snap.get('static_only')}\n"
             f"路由范围={snap.get('index_scope_paths') or '全库'}\n"
+            + size_line
             + (f"阶段提示：现在是规划阶段，还没有容器，不能运行测试；"
                f"你的任务是通过读代码定位具体风险点。\n" if mode == "strategy" else "")
             + "\n"
             f"## 能力菜单（只能从中选）\n{menu_lines_const}\n\n"
             + (f"## 上一轮失败摘要（第 0 号证据）\n" + "\n".join(pre_lines) + "\n\n"
                if pre_lines else "")
+            + scout_text
             + f"## 近期证据\n{ev_text}\n\n"
             f"## 剩余预算\n步数 {used.get('steps', 0)}/{budget.get('max_steps')} "
             f"token {used.get('tokens', 0)}/{budget.get('max_tokens')} "
@@ -315,7 +341,8 @@ def run_tool_loop(deps, ctx: TaskCtx, goal: str, mode: str, budget: dict,
         used["seconds"] = int(time.monotonic() - t0)
         obs = build_observation(ctx, goal, mode, menu, evidence[-3:], budget, used,
                                 repeat_fps=seen_action_fps,
-                                pre_evidence=pre_evidence)
+                                pre_evidence=pre_evidence,
+                                full_evidence=evidence)
         t_dec = time.monotonic()
         try:
             resp = llm.invoke([("system", system_prompt), ("user", obs)])

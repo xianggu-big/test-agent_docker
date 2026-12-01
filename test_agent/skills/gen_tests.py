@@ -22,6 +22,7 @@ from ..graph.repair import CASE_OWN_DEFECT_ERRORS
 from ..store.db import get_conn
 from .llm_usage import log_llm_call
 from .prompt_library import (CROSS_REVIEW_SYSTEM, MAX_SOURCE_CHARS, SYSTEM_PROMPT,
+                             max_source_chars,
                             system_prompt_with_isolation,
                              build_cross_review_prompt, build_regen_prompt,
                              build_user_prompt)
@@ -461,21 +462,55 @@ def _count_product_sources(sources: list[tuple[str, str]]) -> int:
     return sum(1 for rel, _ in sources if rel not in _ROOT_MANIFESTS)
 
 
+def _rel_hits_target(rel: str, targets: list) -> bool:
+    """零 LLM 靶点文件命中（件④ XL/L 靶点优先收录）：target 形如 calc.js /
+    orders.py::create_order / src/orders.py —— 归一剥 ::fn 后缀后按路径段/文件名
+    精确匹配（不做子串包含，防 "order" 误吞 "orders.py"）。"""
+    for t in targets or []:
+        t = str(t).strip().split("::")[0].strip().replace("\\", "/").strip("./")
+        if not t:
+            continue
+        if rel == t or rel.startswith(t + "/") or rel.endswith("/" + t):
+            return True
+        if t.split("/")[-1] in rel.split("/"):     # 文件名段精确匹配
+            return True
+        stem = Path(t).stem.lower()
+        if stem and Path(rel).stem.lower() == stem:   # 无扩展名符号命中（calc → calc.js）
+            return True
+    return False
+
+
 def _collect_sources_detailed(ws: Path, lang: str = "python",
-                              scope_paths: list[str] | None = None) -> tuple[list[tuple[str, str]], list[str]]:
+                              scope_paths: list[str] | None = None,
+                              tier: str | None = None,
+                              target_files: list[str] | None = None) -> tuple[list[tuple[str, str]], list[str]]:
     """被测源码收集（带跳过台账）：小文件整收、大文件按顶层符号切片、预算截断如实记录。
 
     JS/TS 无 Python AST：不切片、按预算顺序整收，超出的文件截断尾部并留台账（诚实呈现）。
     scope_paths（2026-11-18 索引路由）：非空时只收命中模块的文件（根级清单文件照留）——
-    索引路由锁定的源码范围（设计方案-项目知识索引-20261117）。"""
+    索引路由锁定的源码范围（设计方案-项目知识索引-20261117）。
+    阶段 3·件④（MTA_BUDGET，设计方案-阶段3 §5.2#5）：tier 经 prompt_library.
+    max_source_chars 查预算（None/M=24000 现值逐字节不变；L/XL=48000）；tier∈(L,XL)
+    且有靶点时按靶点文件优先收录（零 LLM，_rel_hits_target），M 及以下不重排。"""
     sources: list[tuple[str, str]] = []
     skipped: list[str] = []
     used = 0
+    budget = (MAX_SOURCE_CHARS if tier is None else max_source_chars(tier))
+    # 件④：关态/None=旧模块常量路径逐字节保留（含既有单测 monkeypatch 契约）；
+    # M/L/XL 才走 max_source_chars 查表（M=24000 不动，L/XL=48000）
     is_js = lang in ("javascript", "typescript")
     is_java = lang == "java"
     is_go = lang == "go"    # 白包阶段3：go 无 Python AST，与 JS/java 同走整收分支
     is_php = lang == "php"   # 白包阶段4：php 无 Python AST，与 JS/java 同走整收分支
-    for p, text in _iter_source_files(ws, lang):
+    file_iter = _iter_source_files(ws, lang)
+    if tier in ("L", "XL") and target_files:
+        # 件④ 靶点文件优先：命中靶点的文件排到队列头部（保持原相对顺序）
+        pri, rest = [], []
+        for item in file_iter:
+            rel = item[0].relative_to(ws).as_posix()
+            (pri if _rel_hits_target(rel, target_files) else rest).append(item)
+        file_iter = iter(pri + rest)
+    for p, text in file_iter:
         rel = p.relative_to(ws).as_posix()
         if scope_paths:
             # 索引路由锁定范围（2026-11-18）：rel 命中任一 scope 模块目录才收录
@@ -489,7 +524,7 @@ def _collect_sources_detailed(ws: Path, lang: str = "python",
                 continue
         if is_java or is_js or is_go or is_php:
             # JS：无 AST 切片。语法可粗检（花括号平衡）不拦——语法闸在容器内 node --check。
-            budget_left = MAX_SOURCE_CHARS - used
+            budget_left = budget - used
             if len(text) > budget_left:
                 kept = text[:budget_left]
                 sources.append((rel + "（预算截断）", kept + "\n/* …（超出预算截断，完整文件见仓库）*/"))
@@ -499,12 +534,12 @@ def _collect_sources_detailed(ws: Path, lang: str = "python",
                 sources.append((rel, text))
                 used += len(text)
             continue
-        if len(text) > WHOLE_FILE_LIMIT or used + len(text) > MAX_SOURCE_CHARS:
+        if len(text) > WHOLE_FILE_LIMIT or used + len(text) > budget:
             # 大文件或预算吃紧：按顶层 def/class 切片逐段收录（放得下多少收多少）
             placed = False
             for name, chunk in _split_top_level(text):
                 key = f"{rel}::{name}"
-                if used + len(chunk) > MAX_SOURCE_CHARS:
+                if used + len(chunk) > budget:
                     skipped.append(f"{key}（预算截断）")
                     continue
                 sources.append((key, chunk))
@@ -528,7 +563,9 @@ def _collect_sources_detailed(ws: Path, lang: str = "python",
     if scope_paths and _count_product_sources(sources) == 0:
         note = ("[index-scope] 锁定范围产品源码 0 收录——已回退全库重收"
                 f"（scope={list(scope_paths)}，前缀失配，A3 留痕）")
-        sources, skipped = _collect_sources_detailed(ws, lang, scope_paths=None)
+        sources, skipped = _collect_sources_detailed(ws, lang, scope_paths=None,
+                                                     tier=tier,
+                                                     target_files=target_files)
         return sources, [note] + skipped
     return sources, skipped
 
@@ -2053,8 +2090,18 @@ def generate_tests(api_key: str, args: dict, task_id: int, runner) -> str:
     is_java = lang == "java"                       # 白包阶段2：JUnit5 形态生成；闸=mvn test-compile
     is_go = lang == "go"                           # 白包阶段3：go test 形态生成；闸=go build+go test -c
     is_php = lang == "php"                       # 白包阶段4：PHPUnit 形态生成；闸=php -l
+    # —— 阶段 3·件④ 分层阅读（MTA_BUDGET，设计方案-阶段3 §5.2#5）：tier 由 strategy 画像
+    #    随 state 传入（agent_size_profile）；关态/None/M → max_source_chars=24000 现值
+    #    逐字节不变；L/XL=48000+靶点文件优先（targets 回退 strategy_gen_targets）。
+    _profile = args.get("agent_size_profile") or {}
+    _tier = (str(_profile.get("tier")) if getattr(config, "AGENT_LOOP_BUDGET_ENABLED", False)
+             and _profile.get("tier") else None)
+    _t_files = (args.get("targets") or []) if _tier in ("L", "XL") else []
+    if not _t_files and _tier in ("L", "XL"):
+        _t_files = strategy_gen_targets(args.get("agent_strategy") or {})
     sources, source_skipped = _collect_sources_detailed(
-        ws, lang, scope_paths=args.get("index_scope_paths") or None)
+        ws, lang, scope_paths=args.get("index_scope_paths") or None,
+        tier=_tier, target_files=_t_files or None)
     # A3（2026-11-20）：零收录回退在 _collect_sources_detailed 内完成（回退台账带
     # [index-scope] 注记）——此处只检测注记打标，summary 供 nodes.generate 清空路由锁定
     scope_fallback = any(s.startswith("[index-scope]") for s in source_skipped)
