@@ -242,6 +242,9 @@ def test_stage3_flags_default_off():
     """两旗标默认关 + 上限=2（新旗标默认关铁律）。"""
     assert config.TOOL_B_ENABLED is False
     assert config.AGENT_LOOP_BUDGET_ENABLED is False
+    # 复审补锁（2026-12-01）：件①②两旗标对称断言
+    assert config.HYP_GATE_ENABLED is False
+    assert config.CONVENTION_EXEMPT_ENABLED is False
     assert config.TOOL_B_MAX_PER_TASK == 2
 
 
