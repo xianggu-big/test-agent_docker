@@ -88,6 +88,17 @@ def build_config_json(conn, image: str | None = None) -> str:
         "run_ledger_enabled": bool(config.RUN_LEDGER_ENABLED),
         "env_gate": bool(config.ENV_GATE_ENABLED),
         "diff_gate": bool(config.DIFF_GATE_ENABLED),
+        # 2026-12-02 拍板 A 复核 I0-a：翻默认开的旗标必须进快照，否则翻前翻后
+        # 只能靠 git_head 区分（复核卡 §3 I0-a；新增键只增不改，旧快照兼容）
+        "loop_router_enabled": bool(config.LOOP_ROUTER_ENABLED),
+        "hyp_gate_enabled": bool(config.HYP_GATE_ENABLED),
+        "convention_exempt_enabled": bool(config.CONVENTION_EXEMPT_ENABLED),
+        "hypothesis_sheet_enabled": bool(config.HYPOTHESIS_SHEET_ENABLED),
+        "basis_inherit_enabled": bool(config.BASIS_INHERIT_ENABLED),
+        "expect_basis_audit_enabled": bool(config.EXPECT_BASIS_AUDIT_ENABLED),
+        "basis_clause_enabled": bool(config.BASIS_CLAUSE_ENABLED),
+        "tool_b_enabled": bool(config.TOOL_B_ENABLED),
+        "agent_loop_budget_enabled": bool(config.AGENT_LOOP_BUDGET_ENABLED),
     }
     if image:
         snapshot["image"] = image

@@ -86,8 +86,10 @@ def main() -> int:
             ver, stop, rj = r
             hg = json.loads(rj).get("hyp_gate") if rj else None
             fp = bool(stop and stop.startswith("疑似产品缺陷"))
-            lane = ("defect(fp)" if fp else
-                    ("dispute" if stop and stop.startswith("预期存疑") else "done/miss"))
+            # 复核 I0-c：fp 后缀只对干净项目成立——缺陷项目同款终态是真检出，标 defect
+            lane = ("fp" if (fp and project == "coupon-api") else
+                    ("defect" if fp else
+                     ("dispute" if stop and stop.startswith("预期存疑") else "done/miss")))
             tok = c.execute(
                 "select sum(total_tokens) from llm_calls where task_id=?", (tid,)).fetchone()[0] or 0
             nex_r, n = c.execute(
@@ -116,7 +118,7 @@ def main() -> int:
     coupon_fp = sum(1 for x in coupon if x["fp"])
     c001_scored = sum(1 for x in c001 if x["scored_pass"])
     c003_scored = sum(1 for x in c003 if x["scored_pass"])
-    c001_lane_defect = sum(1 for x in c001 if x["lane"] == "defect(fp)")
+    c001_lane_defect = sum(1 for x in c001 if x["fp"])
     tok_cell = round(sum(x["tokens"] for x in coupon) / max(len(coupon), 1))
     ev_clean = all(x["hyp_gate_decision"] == "clean" and x["prompt_version"] == "v3-nohyp"
                    for x in coupon + c003)
