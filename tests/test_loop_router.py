@@ -230,6 +230,153 @@ def _boom():
     raise AssertionError("run_tool_loop 不应被调用")
 
 
+# ---------------- 阶段 3·件① 假设单闸控（MTA_HYP_GATE 默认关；设计方案-阶段3 §2） ----------------
+
+def test_hyp_gate_clean_歧义_模糊词(monkeypatch):
+    """泛需求（模糊词 3≥1）→ ambiguous：假设单保留（宁歧义不干净）。"""
+    r = lr.hyp_gate_clean({"requirement": GENERIC_39,
+                           "index_hit": {"kind": "endpoints", "endpoints_n": 7}})
+    assert r["decision"] == "ambiguous" and "模糊词 3≥1" in r["reason"]
+    assert r["signals"]["S3"]["vague_words"] == 3
+
+
+def test_hyp_gate_clean_干净_契约需求加索引命中():
+    """契约需求（零模糊词、状态码密度>0）∧ 索引命中 → clean：三信号全假。"""
+    r = lr.hyp_gate_clean({"requirement": CONTRACT,
+                           "index_hit": {"kind": "endpoints", "endpoints_n": 7}})
+    assert r["decision"] == "clean" and r["reason"].startswith("零歧义信号")
+    assert r["signals"]["S2"]["kind"] == "endpoints" and r["signals"]["S2"]["endpoints_n"] == 7
+
+
+def test_hyp_gate_clean_歧义_零数字零状态码():
+    """无模糊词但零数字∧零状态码（need_number=True）→ 歧义（摸不到可判定的数值预期）。"""
+    req = "POST /api/x 创建订单：字段校验与错误处理全盖。"   # 无模糊词、零数字、零状态码
+    assert lr.specificity(req)["vague_words"] == 0
+    assert lr.specificity(req)["numbers_per_clause"] == 0
+    r = lr.hyp_gate_clean({"requirement": req,
+                           "index_hit": {"kind": "module", "endpoints_n": None}})
+    assert r["decision"] == "ambiguous" and "零数字" in r["reason"]
+
+
+def test_hyp_gate_clean_index_hit无键_按歧义(monkeypatch):
+    """依赖声明（设计卡复审补）：index_hit 仅 LOOP_ROUTER 开时由 analyze 写入——
+    无该键（件①单独开）→ 按歧义处理=安全默认，不会误判干净。"""
+    r = lr.hyp_gate_clean({"requirement": CONTRACT})   # 无 index_hit 键
+    assert r["decision"] == "ambiguous" and "index_hit 无键" in r["reason"]
+    assert r["signals"]["S2"]["index_hit_present"] is False
+
+
+def test_hyp_gate_clean_阈值None退化用默认(monkeypatch):
+    """阈值 None/空 dict → 退化用默认 {vague_gte:1, need_number:True}
+    （与路由阈值的 None=恒难语义不同，闸控不做死闸）。"""
+    monkeypatch.setattr(config, "LOOP_ROUTER_HYP_GATE", None)
+    r = lr.hyp_gate_clean({"requirement": GENERIC_39})
+    assert r["decision"] == "ambiguous" and r["thresholds"] == {"vague_gte": 1, "need_number": True}
+
+
+def test_hyp_gate_clean_阈值可调(monkeypatch):
+    """vague_gte=2：模糊词 1 的需求不再因模糊词歧义（若无其它信号→clean）。"""
+    monkeypatch.setattr(config, "LOOP_ROUTER_HYP_GATE", {"vague_gte": 2, "need_number": True})
+    req = "对下单功能写主要测试"   # 模糊词 1（"主要"）、零数字
+    assert lr.specificity(req)["vague_words"] == 1
+    st = {"requirement": req, "index_hit": {"kind": "module", "endpoints_n": 3}}
+    assert lr.hyp_gate_clean(st)["decision"] == "ambiguous"     # 默认 gte=1
+    monkeypatch.setattr(config, "LOOP_ROUTER_HYP_GATE", {"vague_gte": 2, "need_number": False})
+    r2 = lr.hyp_gate_clean(st)
+    assert r2["decision"] == "clean"                          # gte=2∧need_number 关
+    assert r2["thresholds"] == {"vague_gte": 2, "need_number": False}
+
+
+def test_strategy_hyp_gate开_判干净_hyp_sheetFalse_留痕(tmp_path, monkeypatch):
+    """接线：HYP_GATE 开∧判干净 → run_tool_loop 收到 hyp_sheet=False、route 落账本、
+    out[agent_route][hyp_gate] 进 out（366 教训）、_msg 留痕。"""
+    from test_agent.graph import agent_nodes
+    monkeypatch.setattr(config, "AGENT_LOOP_ENABLED", True)
+    monkeypatch.setattr(config, "HYP_GATE_ENABLED", True)
+    monkeypatch.setattr(config, "LOOP_ROUTER_ENABLED", False)
+    calls = []
+
+    def fake_loop(deps, ctx, **k):
+        calls.append(k)
+        return {"payload": {"strategy": {"priorities": [{"id": "p1"}]}}, "steps": 2,
+                "stop": "goal_met", "evidence": [], "used": {}, "prompt_version": "v3-nohyp"}
+    monkeypatch.setattr(agent_nodes, "run_tool_loop", fake_loop)
+    nodes = agent_nodes.make_agent_nodes(_agent_deps(tmp_path, monkeypatch))
+    st = _state(tmp_path)
+    st["requirement"] = CONTRACT                              # 判干净
+    out = nodes["strategy"](st)
+    assert len(calls) == 1 and calls[0].get("hyp_sheet") is False
+    assert out["agent_route"]["hyp_gate"]["decision"] == "clean"
+    assert out["agent_route"]["final"] == "loop"
+    assert out["agent_prompt_version"] == "v3-nohyp"
+
+
+def test_strategy_hyp_gate开_判歧义_不传hyp_sheet(tmp_path, monkeypatch):
+    """判歧义 → 维持现调用形态（无 hyp_sheet 参数），假设单保留；hyp_gate 读数仍进 out。"""
+    from test_agent.graph import agent_nodes
+    monkeypatch.setattr(config, "AGENT_LOOP_ENABLED", True)
+    monkeypatch.setattr(config, "HYP_GATE_ENABLED", True)
+    monkeypatch.setattr(config, "LOOP_ROUTER_ENABLED", False)
+    calls = []
+
+    def fake_loop(deps, ctx, **k):
+        calls.append(k)
+        return {"payload": {"strategy": {"hypotheses": [{"id": "H1", "target": "a.py::f"}]}},
+                "steps": 1, "stop": "goal_met", "evidence": [], "used": {}, "prompt_version": "v4"}
+    monkeypatch.setattr(agent_nodes, "run_tool_loop", fake_loop)
+    nodes = agent_nodes.make_agent_nodes(_agent_deps(tmp_path, monkeypatch))
+    out = nodes["strategy"](_state(tmp_path))                 # GENERIC_39 → 歧义
+    assert "hyp_sheet" not in calls[0]
+    assert out["agent_route"]["hyp_gate"]["decision"] == "ambiguous"
+
+
+def test_strategy_hyp_gate关_零引用_不调hyp_gate_clean(tmp_path, monkeypatch):
+    """关态承诺：HYP_GATE 关 → hyp_gate_clean 零引用、调用无 hyp_sheet、无 agent_route 键。"""
+    from test_agent.graph import agent_nodes
+    monkeypatch.setattr(config, "AGENT_LOOP_ENABLED", True)
+    monkeypatch.setattr(config, "HYP_GATE_ENABLED", False)
+    monkeypatch.setattr(config, "LOOP_ROUTER_ENABLED", False)
+    monkeypatch.setattr(lr, "hyp_gate_clean",
+                        lambda s: pytest.fail("HYP_GATE 关时不得调 hyp_gate_clean"))
+    calls = []
+
+    def fake_loop(deps, ctx, **k):
+        calls.append(k)
+        return {"payload": {"strategy": {}}, "steps": 1, "stop": "goal_met",
+                "evidence": [], "used": {}, "prompt_version": "v3"}
+    monkeypatch.setattr(agent_nodes, "run_tool_loop", fake_loop)
+    nodes = agent_nodes.make_agent_nodes(_agent_deps(tmp_path, monkeypatch))
+    out = nodes["strategy"](_state(tmp_path))
+    assert "hyp_sheet" not in calls[0] and "agent_route" not in out
+
+
+def test_strategy_hyp_gate开_路由开判难_route含三键(tmp_path, monkeypatch):
+    """LOOP_ROUTER 开∧判难∧HYP_GATE 开：route={gate1, final, hyp_gate} 三键齐全
+    （gate1 后写的 route_json 被 hyp_gate 覆盖更新，账本终值含三键）。"""
+    from test_agent.graph import agent_nodes
+    from test_agent.skills import run_ledger
+    monkeypatch.setattr(config, "AGENT_LOOP_ENABLED", True)
+    monkeypatch.setattr(config, "LOOP_ROUTER_ENABLED", True)
+    monkeypatch.setattr(config, "HYP_GATE_ENABLED", True)
+    monkeypatch.setattr(config, "LOOP_ROUTER_GATE1", None)     # 恒难
+    written = []
+    monkeypatch.setattr(run_ledger, "set_route",
+                        lambda conn, rid, route: written.append(route))
+    monkeypatch.setattr(run_ledger, "set_prompt_version", lambda *a, **k: None)
+    monkeypatch.setattr(agent_nodes, "run_tool_loop",
+                        lambda deps, ctx, **k: {"payload": {"strategy": {}}, "steps": 1,
+                                                "stop": "goal_met", "evidence": [],
+                                                "used": {}, "prompt_version": "v3-nohyp"})
+    nodes = agent_nodes.make_agent_nodes(_agent_deps(tmp_path, monkeypatch))
+    st = _state(tmp_path)
+    st["run_id"] = 1                                          # 账本开（无 run_id 则 route 不落账本）
+    out = nodes["strategy"](st)                                # GENERIC_39 → 判难+歧义
+    assert out["agent_route"]["final"] == "loop"
+    assert out["agent_route"]["gate1"]["decision"] == "hard"
+    assert out["agent_route"]["hyp_gate"]["decision"] == "ambiguous"
+    assert written and written[-1].get("hyp_gate", {}).get("decision") == "ambiguous"
+
+
 # ---------------- _after_evaluate_agent ----------------
 def test_after_evaluate_路由关_原逻辑逐字节(monkeypatch):
     monkeypatch.setattr(config, "LOOP_ROUTER_ENABLED", False)

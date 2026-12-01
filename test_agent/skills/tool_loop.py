@@ -263,11 +263,15 @@ def build_observation(ctx: TaskCtx, goal: str, mode: str, menu: list[dict],
 
 def run_tool_loop(deps, ctx: TaskCtx, goal: str, mode: str, budget: dict,
                   phase: str, loop_no: int = 1,
-                  pre_evidence: list[str] | None = None) -> dict:
+                  pre_evidence: list[str] | None = None,
+                  hyp_sheet: bool | None = None) -> dict:
     """有界决策循环。mode：strategy（规划前观察）| diagnose（失败证据诊断）。
     loop_no：账本 agent_steps 的循环号（UNIQUE(run_id,loop_no,step_no)——同一 run
     多次进循环必须不同号：strategy=1，diagnose 第 N 轮=100+N，见 agent_nodes）。
     pre_evidence：诊断开工即有的失败摘要（AL-2，第 0 号证据——模型不必花步数取证）。
+    hyp_sheet（阶段 3·件①，设计方案-阶段3 §2.2#3）：None=沿用 config 判定（关态等价，
+    现行为逐字节不变）；False=假设单形态强制关闭（走 v3 优先项形态，版本戳 v3-nohyp）——
+    显式参数而非翻 config 进程旗标（366 教训 + 线程安全）。
     返回 {"stop", "steps", "used", "evidence", "payload"}——payload=finish 动作
     原文（strategy/diagnosis 由调用方提取）。fail-closed：任何循环级异常 →
     stop("hard_error") 且证据如实保留。"""
@@ -284,10 +288,13 @@ def run_tool_loop(deps, ctx: TaskCtx, goal: str, mode: str, budget: dict,
 
     def _stop(reason: str, payload=None) -> dict:
         # prompt_version（任务5）：提示词版本戳随 result 落库——2×2 可比性防线
-        # （v0 vs v1 对照必注明，历史数据边界可审计）
+        # （v0 vs v1 对照必注明，历史数据边界可审计）。阶段 3·件①（设计方案-阶段3
+        # §2.3 预注册）：hyp_sheet=False 时报 v3-nohyp——闸控格不与历史 v3（真 v3
+        # 提示词）也不与 v4 混算，消融对比注明"v4 提示词族、假设单形态关闭"。
+        version = "v3-nohyp" if hyp_sheet is False else AGENT_LOOP_PROMPT_VERSION
         return {"stop": reason, "steps": used["steps"], "used": used,
                 "evidence": evidence, "payload": payload or {},
-                "prompt_version": AGENT_LOOP_PROMPT_VERSION}
+                "prompt_version": version}
 
     if not menu:
         return _stop("hard_error", {"summary": "能力菜单为空（配置异常）"})
@@ -300,7 +307,7 @@ def run_tool_loop(deps, ctx: TaskCtx, goal: str, mode: str, budget: dict,
     # 任务5 v1（2026-11-22）修断链：此前直用模块常量 AGENT_DECIDE_SYSTEM——
     # build_agent_decide_system(mode) 零调用方，finish 的 strategy/diagnosis 产物键
     # 说明从未注入系统提示词（2×2"策略产物零出现"根因之一，对码实锤）
-    system_prompt = build_agent_decide_system(mode)
+    system_prompt = build_agent_decide_system(mode, hyp_sheet=hyp_sheet)
 
     max_steps = int(budget.get("max_steps") or 1)
     for step in range(1, max_steps + 1):

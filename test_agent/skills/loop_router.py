@@ -74,6 +74,47 @@ def gate1(state: dict) -> dict:
             "thresholds": dict(thr), "reason": "S1<阈值 或 模糊词≥阈值∧零数字"}
 
 
+def hyp_gate_clean(state: dict) -> dict:
+    """阶段 3·件① 假设单闸控（2026-12-01 设计方案-阶段3 §2；MTA_HYP_GATE 默认关，
+    关态主链路零引用）→ ``{"decision": "clean"|"ambiguous", "signals", "thresholds", "reason"}``。
+
+    干净判据（零 LLM 纯函数，独立于路由闸阈值 ``LOOP_ROUTER_GATE1``）：
+    歧义信号 = (S3.vague_words ≥ vague_gte) ∨ (need_number ∧ 数字密度==0 ∧ 状态码密度==0)
+              ∨ (S2.kind 为空 ∧ S2.endpoints_n 为空/0)      # 索引零命中=摸不到靶点
+    干净     = 全部歧义信号为假。宁可判歧义不判干净：漏开=回到现状，误判干净=误报。
+    S3 复用 ``specificity()``；S2 读 ``state["index_hit"]``（仅 LOOP_ROUTER_ENABLED 时由
+    analyze 写入，A5 旗标门）——无该键 → 按歧义处理（安全默认：假设单保留，件①单独开
+    时等价"恒歧义"=现状，不会误判干净）。
+    阈值 ``config.LOOP_ROUTER_HYP_GATE``（默认 {"vague_gte": 1, "need_number": True}），
+    None/空 dict → 退化用默认阈值（闸控语义与路由阈值的 None=恒难 不同）。
+    """
+    thr = config.LOOP_ROUTER_HYP_GATE or {}
+    hit = state.get("index_hit") or {}
+    s3 = specificity(state.get("requirement") or "")
+    vague_gte = int(thr.get("vague_gte", 1))
+    need_number = bool(thr.get("need_number", True))
+    sig_vague = s3["vague_words"] >= vague_gte
+    sig_nonum = need_number and s3["numbers_per_clause"] == 0 \
+        and s3["status_codes_per_clause"] == 0
+    kind = hit.get("kind")
+    endpoints_n = hit.get("endpoints_n")
+    sig_noindex = (not kind) and (not endpoints_n)
+    signals = {"S2": {"kind": kind, "endpoints_n": endpoints_n,
+                      "index_hit_present": "index_hit" in (state or {})},
+               "S3": s3}
+    reasons = []
+    if sig_vague:
+        reasons.append(f"模糊词 {s3['vague_words']}≥{vague_gte}")
+    if sig_nonum:
+        reasons.append("零数字∧零状态码")
+    if sig_noindex:
+        reasons.append("索引零命中，摸不到靶点" if "index_hit" in (state or {})
+                       else "index_hit 无键→按歧义（安全默认）")
+    return {"decision": "ambiguous" if reasons else "clean", "signals": signals,
+            "thresholds": {"vague_gte": vague_gte, "need_number": need_number},
+            "reason": ("歧义：" + "；".join(reasons)) if reasons else "零歧义信号→判干净，假设单关闭"}
+
+
 def gate2(conn, tid: int, state: dict, coverage_line: float | None = None) -> dict:
     """闸 2 复判 → ``{"decision": "hard"|"easy", "signals": {需求明示占比, dispute 占比, 端点缺口, 覆盖率, n_cases}}``。
 

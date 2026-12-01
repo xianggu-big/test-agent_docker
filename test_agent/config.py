@@ -269,6 +269,18 @@ LOOP_ROUTER_GATE1 = None                         # 闸 1 阈值：None=恒判难
 LOOP_ROUTER_GATE2 = {"coverage_line_gt": 0.985,  # 覆盖率 > 此值
                      "n_cases_gt": 26.5,         # ∧ 首轮执行结果行数（test_case_results，A1 同口径）> 此值 → 难
                      "directional": True}        # 方向性候选，令 B 验证
+# —— 阶段 3·件① 假设单闸控（2026-12-01 设计方案-阶段3 §2；默认关=strategy_node 主链路零引用） ——
+# 干净需求（零歧义信号）不开假设单形态，循环照常但降级 v3 优先项形态（消融 A 臂行为 0/5 误报）。
+# 阈值独立于 LOOP_ROUTER_GATE1——后者 None=恒判难是路由语义，混用会把闸控做成死闸或恒开。
+# 宁可判歧义不判干净：漏开=回到现状，误判干净=误报。
+HYP_GATE_ENABLED = _flag("MTA_HYP_GATE", False)   # 件①：干净需求 run_tool_loop(hyp_sheet=False) → 版本戳 v3-nohyp
+LOOP_ROUTER_HYP_GATE = {"vague_gte": 1,           # S3.vague_words ≥ 此值 → 歧义
+                        "need_number": True}      # 零数字∧零状态码也是歧义信号（True=启用）
+# —— 阶段 3·件② 惯例豁免标记（2026-12-01 设计方案-阶段3 §3；默认关=cases 一字不动） ——
+# basis='惯例' 的假设命中（case_hits_hypothesis）且 expected 2-gram 重叠的用例，落库前
+# 确定性改标 expected_basis='惯例'（basis_source.kind=convention_exempt）→ 下游
+# UNFOUNDED_BASIS 命中 → lane=dispute，不进缺陷清单。调用顺序在 D8/D1 之后（豁免最后盖章）。
+CONVENTION_EXEMPT_ENABLED = _flag("MTA_CONVENTION_EXEMPT", False)
 # V4（宏观稿附录 B 对码实锤 nodes.py:1049 l4 误用 L3 开关）：独立 L4 开关，
 # 默认 False=现状逐字节不变（此前 l4 路线随 LEVELS_L3_ENABLED 联动）
 LEVELS_L4_ENABLED = _flag("MTA_LEVELS_L4", False)

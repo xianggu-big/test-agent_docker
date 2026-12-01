@@ -114,14 +114,38 @@ def make_agent_nodes(deps):
                  f"[router·gate1] 判难（{r1.get('reason')}）→ 开决策循环")
             if state.get("run_id") is not None:
                 guarded(set_route, conn, state["run_id"], route)
+        # —— 阶段 3·件① 假设单闸控（MTA_HYP_GATE 默认关；设计方案-阶段3 §2）——
+        #    干净需求（零歧义信号）不开假设单形态：循环照常但降级 v3 优先项形态
+        #    （消融 A 臂行为，0/5 误报）。独立于 LOOP_ROUTER：路由关、本旗标单开也可用
+        #    （index_hit 无键 → hyp_gate_clean 按歧义处理=安全默认）。route 进账本
+        #    （366 教训：同时进 out）；判干净留痕；永不改 verdict。
+        hyp_route = None
+        hyp_sheet_arg: dict = {}
+        if getattr(config, "HYP_GATE_ENABLED", False):
+            from ..skills.loop_router import hyp_gate_clean
+            from ..skills.run_ledger import guarded as _guarded, set_route as _set_route
+            hg = hyp_gate_clean(state)
+            hyp_route = hg
+            route = ({"gate1": r1, "final": "loop", "hyp_gate": hg}
+                     if getattr(config, "LOOP_ROUTER_ENABLED", False)
+                     else {"final": "loop", "hyp_gate": hg})
+            if state.get("run_id") is not None:
+                _guarded(_set_route, conn, state["run_id"], route)
+            if hg["decision"] == "clean":
+                hyp_sheet_arg = {"hyp_sheet": False}
+                _msg(conn, state["session_id"],
+                     f"[hyp-gate] 判干净→假设单关闭，v3 优先项形态（{hg.get('reason')}）")
         ctx = _make_ctx(deps, state, "strategy")
+        if hyp_route is not None:
+            # 366 教训同款：读数进 ctx 快照（节点内可观测；不进图 state，不改图拓扑）
+            ctx.state_snapshot["hyp_gate"] = hyp_route
         budget = {"max_steps": config.AGENT_LOOP_MAX_STEPS,
                   "max_tokens": config.AGENT_LOOP_MAX_TOKENS,
                   "max_seconds": config.AGENT_LOOP_MAX_SECONDS,
                   "observe_cap": config.AGENT_LOOP_OBSERVE_CAP}   # v1.1：观察子预算
         result = run_tool_loop(deps, ctx, goal=state.get("requirement") or "",
                                mode="strategy", budget=budget, phase="agent_strategy",
-                               loop_no=1)
+                               loop_no=1, **hyp_sheet_arg)
         if ctx.run_id is not None and result.get("prompt_version"):
             # §7 采集点：版本戳写进 agent_runs.prompt_version（2×2 可比性防线；
             # builder start_run 已带同常量——此处用循环实际返回值再确认一次）
@@ -147,6 +171,13 @@ def make_agent_nodes(deps):
                "agent_capability_grants": grants,
                "agent_loop_stop": result.get("stop"),
                "agent_prompt_version": result.get("prompt_version") or "?"}
+        if hyp_route is not None:
+            # 阶段 3·件①：hyp_gate 读数进 out（366 教训；LOOP_ROUTER 开时并入既有
+            # agent_route，关时新建。两旗标全关时本块不执行，out 逐字节不变）
+            if "agent_route" in out:
+                out["agent_route"]["hyp_gate"] = hyp_route
+            else:
+                out["agent_route"] = {"final": "loop", "hyp_gate": hyp_route}
         return out   # 366 教训：跨节点键必须进返回值（strategy 只读 state 的写入方就是这里）
 
     def diagnose_node(state: dict) -> dict:

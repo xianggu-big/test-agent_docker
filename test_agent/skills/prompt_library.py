@@ -661,12 +661,16 @@ AGENT_DIAGNOSE_DISCIPLINE = """
 若诊断为疑似产品缺陷，后续生成将被要求"照常如实断言预期，不得迁就当前行为"。"""
 
 
-def build_agent_decide_system(mode: str) -> str:
+def build_agent_decide_system(mode: str, hyp_sheet: bool | None = None) -> str:
     """DECIDE 系统提示词：strategy/diagnose 两模式在 finish 形态附不同产物键。
     任务5 v1（2026-11-22）：strategy 模式追加 finish 示例锚定。
     v3（2026-11-26）：diagnose 模式追加收尾示例（证据引用指向失败摘要）。
-    v4（2026-11-29 §14）：旗标开时 strategy 改假设单形态（键+示例整体替换）。"""
-    if mode == "strategy" and config.HYPOTHESIS_SHEET_ENABLED:
+    v4（2026-11-29 §14）：旗标开时 strategy 改假设单形态（键+示例整体替换）。
+    阶段 3·件①（设计方案-阶段3 §2.2#4）：hyp_sheet=False → 强制走 v3 键/示例分支
+    （下方 else 路径原样复用）；None → 沿用 config 判定（关态等价，输出逐字节不变）；
+    True → 强制假设单形态（对称语义，闸控格不会用到）。"""
+    if mode == "strategy" and (config.HYPOTHESIS_SHEET_ENABLED
+                               if hyp_sheet is None else bool(hyp_sheet)):
         extra = AGENT_STRATEGY_FINISH_KEY_V4
         text = AGENT_DECIDE_SYSTEM.replace("{mode_extra_key}", extra)
         text += AGENT_STRATEGY_FINISH_EXAMPLE_V4

@@ -132,6 +132,135 @@ def test_阶段3关态_惯例假设在场_四旗标全关_cases不动(monkeypatc
     assert cases[0]["expected_basis"] == "模型推断" and "basis_source" not in cases[0]
 
 
+# ---- 阶段 3·件② 惯例豁免标记（MTA_CONVENTION_EXEMPT，默认关；2026-12-01 设计方案-阶段3 §3） ----
+import copy   # noqa: E402
+
+from test_agent.skills.gen_tests import _convention_exempt   # noqa: E402
+
+
+def _exempt_flags_on(monkeypatch):
+    monkeypatch.setattr(_config, "CONVENTION_EXEMPT_ENABLED", True)
+    monkeypatch.setattr(_config, "HYPOTHESIS_SHEET_ENABLED", True)
+
+
+def test_件2_惯例假设命中重叠_改标留痕(monkeypatch):
+    """开态：basis='惯例' 假设命中（靶点 has_digit）且 expected 2-gram 重叠 → 改标惯例，
+    basis_source={kind:convention_exempt, hyp, from}——expected/代码一字不动。"""
+    _exempt_flags_on(monkeypatch)
+    cases = [_case("test_digit", "has_digit", "模型推断", expected="无数字返回 False")]
+    strat = {"hypotheses": [_hyp("H2", "checker.py::has_digit", "惯例",
+                                 expected="无数字返回 False")]}
+    recs = _convention_exempt(cases, strat)
+    assert cases[0]["expected_basis"] == "惯例"
+    assert cases[0]["basis_source"] == {"kind": "convention_exempt", "hyp": "H2",
+                                         "from": "模型推断"}
+    assert recs == [{"name": "test_digit", "from": "模型推断", "to": "惯例", "hyp": "H2"}]
+    assert cases[0]["expected"] == "无数字返回 False" and cases[0]["code"].startswith("from checker")
+
+
+def test_件2_需求明示假设不碰(monkeypatch):
+    """保护条款：豁免只对 basis='惯例' 触发——需求明示/文档假设命中也不动
+    （corpus-001 真缺陷路径不受影响）。"""
+    _exempt_flags_on(monkeypatch)
+    cases = [_case("test_len", "check_length", "模型推断")]
+    strat = {"hypotheses": [_hyp("H1", "checker.py::check_length", "需求明示"),
+                            _hyp("H3", "checker.py::check_length", "文档")]}
+    before = copy.deepcopy(cases)
+    assert _convention_exempt(cases, strat) == []
+    assert cases == before
+
+
+def test_件2_2gram不重叠不豁免(monkeypatch):
+    """保护条款：靶点命中只说明测同一函数，expected 与假设 expected 零重叠 → 不豁免。"""
+    _exempt_flags_on(monkeypatch)
+    cases = [_case("test_digit", "has_digit", "模型推断", expected="用例名规范化为小写")]
+    strat = {"hypotheses": [_hyp("H2", "checker.py::has_digit", "惯例",
+                                 expected="无数字返回 False")]}
+    before = copy.deepcopy(cases)
+    assert _convention_exempt(cases, strat) == []
+    assert cases == before
+
+
+def test_件2_模板槽位跳过(monkeypatch):
+    """模板槽位用例跳过（同 D8 口径：expected_basis 由渲染器语义负责）。"""
+    _exempt_flags_on(monkeypatch)
+    c = _case("test_digit", "has_digit", "模型推断", expected="无数字返回 False")
+    c["template"], c["slots"] = "T2", {}
+    strat = {"hypotheses": [_hyp("H2", "checker.py::has_digit", "惯例",
+                                 expected="无数字返回 False")]}
+    before = copy.deepcopy([c])
+    assert _convention_exempt([c], strat) == []
+    assert [c] == before
+
+
+def test_件2_旗标关_cases一字不动(monkeypatch):
+    """默认关（两旗标任一关）→ 返回空清单，cases 深拷贝逐字相同（关态承诺 §7）。"""
+    monkeypatch.delenv("MTA_CONVENTION_EXEMPT", raising=False)
+    monkeypatch.delenv("MTA_HYPOTHESIS", raising=False)
+    for exempt_on, hyp_on in ((False, False), (False, True), (True, False)):
+        monkeypatch.setattr(_config, "CONVENTION_EXEMPT_ENABLED", exempt_on)
+        monkeypatch.setattr(_config, "HYPOTHESIS_SHEET_ENABLED", hyp_on)
+        cases = [_case("test_digit", "has_digit", "模型推断", expected="无数字返回 False")]
+        before = copy.deepcopy(cases)
+        assert _convention_exempt(cases, {"hypotheses": _HYPS}) == []
+        assert cases == before
+        assert "basis_source" not in cases[0]
+
+
+def test_件2_已惯例不重复盖章(monkeypatch):
+    """已是惯例（含 D1 inherit 盖章）不重复改，保留原 basis_source 留痕。"""
+    _exempt_flags_on(monkeypatch)
+    cases = [{**_case("test_digit", "has_digit", "惯例", expected="无数字返回 False"),
+              "basis_source": {"kind": "inherit", "hyp": "H2", "from": "需求明示",
+                               "resolved_by": "single"}}]
+    strat = {"hypotheses": [_hyp("H2", "checker.py::has_digit", "惯例",
+                                 expected="无数字返回 False")]}
+    assert _convention_exempt(cases, strat) == []
+    assert cases[0]["basis_source"]["kind"] == "inherit"
+
+
+def test_件2_下游回放_改标用例lane_dispute_真据用例lane_defect(tmp_path, monkeypatch):
+    """下游零改动复用（F5）：件②改标 basis='惯例' → is_unfounded 命中 UNFOUNDED_BASIS
+    → load_defects lane='dispute'，不进缺陷清单；需求可溯的真据用例仍 lane='defect'
+    （豁免不埋真缺陷的对照）。"""
+    from test_agent.skills.defect_handoff import load_defects
+    from test_agent.store import db as _db
+    _exempt_flags_on(monkeypatch)
+    # 生成侧：两条用例，一条被惯例假设豁免改标，一条需求明示（惯例假设不碰）
+    cases = [_case("test_digit", "has_digit", "模型推断", expected="无数字返回 False"),
+             _case("test_coupon_金额必填", "create_coupon", "需求明示",
+                   expected="金额必填，返回 coupon_id")]
+    strat = {"hypotheses": [_hyp("H2", "checker.py::has_digit", "惯例",
+                                 expected="无数字返回 False")]}
+    assert _convention_exempt(cases, strat)[0]["name"] == "test_digit"
+    assert cases[0]["expected_basis"] == "惯例"          # 件②改标
+    assert cases[1]["expected_basis"] == "需求明示"        # 惯例假设不碰真据用例
+    # 落库回放：改标后 expected_basis 插库 → load_defects 分账
+    monkeypatch.setattr(_config, "DATA_DIR", tmp_path)
+    monkeypatch.setattr(_config, "DB_PATH", tmp_path / "t.db")
+    _db.init_db(tmp_path / "t.db")
+    c = _db.get_conn(tmp_path / "t.db")
+    uid = c.execute("INSERT INTO users(username, password_hash) VALUES ('u','x')").lastrowid
+    pid = c.execute("INSERT INTO projects(user_id, repo_url, name) VALUES (?,'r','n')",
+                    (uid,)).lastrowid
+    tid = c.execute("INSERT INTO test_tasks(project_id, user_id, coverage_target, status, "
+                    "confirmed, requirement_text) VALUES (?,?,0.7,'running',1,?)",
+                    (pid, uid, "测试 coupon 创建：金额必填、折扣合法")).lastrowid
+    sid = c.execute("INSERT INTO test_scripts(task_id, filename, framework, content, content_hash) "
+                    "VALUES (?, 't.py', 'pytest', 'x', 'h1')", (tid,)).lastrowid
+    for cs in cases:
+        c.execute("INSERT INTO test_cases(script_id, name, source, enabled, expected_basis, "
+                  "expected, content) VALUES (?, ?, 'ai', 1, ?, ?, 'def t(): pass')",
+                  (sid, cs["name"], cs["expected_basis"], cs["expected"]))
+        c.execute("INSERT INTO test_case_results(task_id, round_no, level, nodeid, name, "
+                  "status, origin, message) VALUES (?, 1, 'L1', ?, ?, 'failed', 'generated', 'assert')",
+                  (tid, f"t.py::{cs['name']}", cs["name"]))
+    c.commit()
+    defects = {d["name"]: d for d in load_defects(c, tid)}
+    assert defects["test_digit"]["lane"] == "dispute"          # 件②改标 → 争议区，不进缺陷清单
+    assert defects["test_coupon_金额必填"]["lane"] == "defect"   # 真据对照：需求可溯 → 仍是缺陷
+
+
 def test_D1_端点靶点按路径加方法匹配():
     """含端点路径的靶点只按路径(+方法)匹配：路由函数 setupRouter 每个用例都调，不是判别信息。"""
     tok = hypothesis_target_tokens("main.go::setupRouter DELETE /books/:id 处理器")

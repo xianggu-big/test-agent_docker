@@ -163,3 +163,39 @@ def test_目标提取_priorities形态不变():
     strat = {"priorities": [{"args_hint": {"targets": ["src/calc.js"]}}]}
     assert strategy_gen_targets(strat) == ["src/calc.js"]
     assert strategy_gen_targets({}) == []
+
+
+# ---------- 阶段 3·件①：build_agent_decide_system 加 hyp_sheet 形参（设计方案 §2.2#4） ----------
+
+
+def test_阶段3_hyp_sheetFalse_旗标开_走v3分支逐字(monkeypatch):
+    """闸控格：旗标开（v4 族）但闸控判干净 → hyp_sheet=False 走 v3 键/示例分支，
+    输出与旗标关基线逐字相同（v3 优先项形态）——False 分支原样复用既有代码。"""
+    s_v3_baseline = build_agent_decide_system("strategy")          # 旗标默认关基线
+    monkeypatch.setattr(config, "HYPOTHESIS_SHEET_ENABLED", True)
+    s_forced = build_agent_decide_system("strategy", hyp_sheet=False)
+    assert s_forced == s_v3_baseline
+    assert "hypotheses" not in s_forced and "priorities" in s_forced
+
+
+def test_阶段3_hyp_sheetNone_旗标开_仍走v4(monkeypatch):
+    """默认 None → 沿用 config 判定（关态等价承诺）：旗标开时与不传参逐字相同。"""
+    monkeypatch.setattr(config, "HYPOTHESIS_SHEET_ENABLED", True)
+    assert build_agent_decide_system("strategy", hyp_sheet=None) == \
+        build_agent_decide_system("strategy")
+    assert "hypotheses" in build_agent_decide_system("strategy", hyp_sheet=None)
+
+
+def test_阶段3_hyp_sheetTrue_旗标关_强制v4(monkeypatch):
+    """对称语义：hyp_sheet=True 旗标关时强制假设单形态（闸控格不会用到，锁语义防漂）。"""
+    assert config.HYPOTHESIS_SHEET_ENABLED is False
+    s = build_agent_decide_system("strategy", hyp_sheet=True)
+    assert "hypotheses" in s and "假设单形态" in s
+
+
+def test_阶段3_诊断模式不受hyp_sheet影响(monkeypatch):
+    """diagnose 无形态切换：hyp_sheet 任意值都走诊断分支。"""
+    assert build_agent_decide_system("diagnose", hyp_sheet=False) == \
+        build_agent_decide_system("diagnose")
+    monkeypatch.setattr(config, "HYPOTHESIS_SHEET_ENABLED", True)
+    assert "hypotheses" not in build_agent_decide_system("diagnose", hyp_sheet=None)

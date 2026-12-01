@@ -306,6 +306,23 @@ def test_阶段3关态_run_tool_loop默认版本戳与返回结构锁(tmp_path, 
     assert result["stop"] == "goal_met" and result["payload"]["summary"] == "读完收尾"
 
 
+def test_阶段3_hyp_sheetFalse_真循环_版本戳v3nohyp(tmp_path, monkeypatch):
+    """阶段 3·件①（设计方案 §2.2#3 + §2.3 预注册）：hyp_sheet=False → 版本戳报
+    'v3-nohyp'（闸控格不与历史 v3/v4 混算）；hyp_sheet=True → 版本戳=模块常量原值。"""
+    ctx = _ctx(tmp_path)
+    fake = _FakeLLM([json.dumps({"action": "finish", "summary": "s"})])
+    monkeypatch.setattr(tool_loop, "make_chat", lambda **kw: fake)
+    monkeypatch.setattr(tool_loop, "log_llm_call", lambda *a, **k: None)
+    b = {"max_steps": 4, "max_tokens": 30000, "max_seconds": 600}
+    r_false = tool_loop.run_tool_loop(_deps(), ctx, "目标", "strategy", b, "agent_strategy",
+                                      hyp_sheet=False)
+    assert r_false["prompt_version"] == "v3-nohyp" and r_false["stop"] == "goal_met"
+    r_true = tool_loop.run_tool_loop(_deps(), _ctx(tmp_path), "目标", "strategy", b,
+                                     "agent_strategy", hyp_sheet=True)
+    from test_agent.skills.prompt_library import AGENT_LOOP_PROMPT_VERSION
+    assert r_true["prompt_version"] == AGENT_LOOP_PROMPT_VERSION == "v3"
+
+
 def test_observation_shows_repeat_counts(tmp_path):
     """重复观察惩罚进 obs：重复指纹的计数可见（第 N 次）。"""
     ctx = _ctx(tmp_path)

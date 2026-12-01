@@ -1686,6 +1686,49 @@ def _inherit_basis_from_hypotheses(cases: list[dict], strat: dict | None) -> lis
     return records
 
 
+# ---- 阶段 3·件② 惯例豁免标记（MTA_CONVENTION_EXEMPT，默认关；2026-12-01 设计方案-阶段3 §3） ----
+# 豁免只在"策略层已诚实标注惯例"的假设上生效：basis='惯例' 的假设命中（case_hits_hypothesis）
+# 且用例 expected 与该假设 expected 有 2-gram 重叠的用例，落库前确定性改标 expected_basis='惯例'
+# → 下游 is_unfounded 因 basis∈UNFOUNDED_BASIS → lane=dispute，不进缺陷清单（零改动复用）。
+# 保护条款：只碰惯例假设（需求明示/文档不碰——corpus-001 真缺陷路径不受影响）；靶点命中
+# 只说明测同一函数，预期对不上不豁免（2-gram 门与 D1 同源）；expected/代码/判决一字不动；
+# 模板槽位用例跳过（同 D8 口径）。调用顺序在 D8（假标降级）与 D1（真据透传）之后——豁免最后盖章。
+def _convention_exempt(cases: list[dict], strat: dict | None) -> list[dict]:
+    """旗标门：MTA_CONVENTION_EXEMPT ∧ MTA_HYPOTHESIS ∧ strat.hypotheses 有 basis='惯例' 条；
+    任一不满足直接返回空清单、cases 一字不动（默认关=cases 一字不动）。零 LLM 纯规则。"""
+    if not (config.CONVENTION_EXEMPT_ENABLED and config.HYPOTHESIS_SHEET_ENABLED):
+        return []
+    hyps = [h for h in ((strat or {}).get("hypotheses") or [])
+            if isinstance(h, dict) and str(h.get("target") or "").strip()
+            and str(h.get("basis") or "").strip() == "惯例"]
+    if not hyps:
+        return []
+    records: list[dict] = []
+    for c in cases:
+        if not isinstance(c, dict) or c.get("template"):
+            continue
+        matched = [h for h in hyps if case_hits_hypothesis(c, h)]
+        if not matched:
+            continue
+        eg = _bigrams(_inherit_text(c.get("expected")))
+        hit = next((h for h in matched
+                    if eg and (eg & _bigrams(_inherit_text(h.get("expected"))))), None)
+        if hit is None:
+            continue
+        old = str(c.get("expected_basis") or "").strip()
+        if old == "惯例":
+            continue   # 已是惯例（含 D1 inherit 盖章）不重复改，保留原 basis_source 留痕
+        c["expected_basis"] = "惯例"
+        c["basis_source"] = {"kind": "convention_exempt", "hyp": str(hit.get("id") or ""),
+                             "from": old}
+        records.append({"name": c.get("name") or "?", "from": old, "to": "惯例",
+                        "hyp": str(hit.get("id") or "")})
+    if records:
+        log.info("gen_tests 惯例豁免改标 %d 案: %s", len(records),
+                 [(r["name"], r["from"]) for r in records[:5]])
+    return records
+
+
 def _condition_gaps(conditions: list[dict], cases: list[dict]) -> list[dict]:
     """方案C：确定性 2-gram 映射（与 map_requirements 启发式同源）找出无用例对准的条件。"""
     from .evaluate import _heuristic_map          # 延迟导入避免环形依赖
@@ -2144,6 +2187,9 @@ def generate_tests(api_key: str, args: dict, task_id: int, runner) -> str:
                  task_id, len(basis_downgraded), basis_downgraded[:5])
     # —— 阶段 2·D1 依据透传（MTA_BASIS_INHERIT，默认关）：命中假设靶点的用例继承假设 basis，只升不降 ——
     _inherit_basis_from_hypotheses(data["cases"], strat)
+    # —— 阶段 3·件② 惯例豁免（MTA_CONVENTION_EXEMPT，默认关）：惯例假设命中的用例盖惯例章，
+    #    顺序在 D8/D1 之后（先降假标、升真据，豁免最后），只改 expected_basis，expected/代码不动 ——
+    _convention_exempt(data["cases"], strat)
 
     # —— 静态闸（§3.6 第 1 道）：语法 + from-import 符号存在性，坏案在写盘前剔除 ——
     data["cases"], rejected = _static_filter(data["cases"], ws, data.get("imports") or "")
