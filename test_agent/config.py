@@ -191,14 +191,14 @@ JACOCO_MULTIMODULE_FALLBACK = _flag("MTA_JACOCO_MULTIMODULE", False)
 # （bridge 保 host.docker.internal MySQL + mta-fakenet 挂桩）；关=现状逐字节不变。
 FAKE_NET_ENABLED = _flag("MTA_FAKE_NET", False)
 WORKSPACE_RECYCLE_ENABLED = _flag("MTA_WS_RECYCLE", False)  # B7 工作区回收：启动清扫删终态>14天且有冻结快照的 task_* 工作区（默认关）
-EXPECT_BASIS_AUDIT_ENABLED = _flag("MTA_EXPECT_BASIS_AUDIT", False)  # C7 预期依据审计：product_defect 停判时逐条标依据/需求可溯性，全无据降级「预期存疑待裁决」（默认关）
-BASIS_CLAUSE_ENABLED = _flag("MTA_BASIS_CLAUSE", False)                # 阶段 2·D2 子句级对齐（2026-11-30）：_req_supports 改按子句逐条核验，默认关=原函数体逐字节不变
-BASIS_INHERIT_ENABLED = _flag("MTA_BASIS_INHERIT", False)              # 阶段 2·D1 依据透传（2026-11-30）：命中假设靶点的用例继承假设 basis（只升不降），默认关=cases 一字不动
+EXPECT_BASIS_AUDIT_ENABLED = _flag("MTA_EXPECT_BASIS_AUDIT", True)  # C7 预期依据审计：product_defect 停判时逐条标依据/需求可溯性，全无据降级「预期存疑待裁决」（2026-12-02 拍板 A 默认开=cx1 验收底座）
+BASIS_CLAUSE_ENABLED = _flag("MTA_BASIS_CLAUSE", False)                # 阶段 2·D2 子句级对齐（2026-11-30）：_req_supports 改按子句逐条核验，默认关=原函数体逐字节不变（维持关：消融 B 臂洗清嫌疑但未单独验收）
+BASIS_INHERIT_ENABLED = _flag("MTA_BASIS_INHERIT", True)               # 阶段 2·D1 依据透传（2026-11-30）：命中假设靶点的用例继承假设 basis（只升不降）（2026-12-02 拍板 A 默认开=cx1 验收底座）
 BASIS_BACKFILL_ENABLED = _flag("MTA_BASIS_BACKFILL", False)              # 阶段 2·D4 依据补打闭环（2026-11-30）：审计器+留痕表，默认关=主链路零引用；写库只在 scripts/basis_backfill.py（副本库）
 GEN_ISOLATION_ENABLED = _flag("MTA_GEN_ISOLATION", False)            # C8 用例隔离纪律：生成提示词加隔离段（自建数据/独立 id/不依赖顺序），默认关
-HYPOTHESIS_SHEET_ENABLED = _flag("MTA_HYPOTHESIS", False)            # 假设单形态（提案 §14，0'' 全过后开工）：策略 agent 产物 priorities→hypotheses
+HYPOTHESIS_SHEET_ENABLED = _flag("MTA_HYPOTHESIS", True)             # 假设单形态（提案 §14，0'' 全过后开工）：策略 agent 产物 priorities→hypotheses
                                                                      # （四元组 id/target/input_construction/expected/basis），finish 示例升 v4、
-                                                                     # 泛指闸认靶点、生成提示词注入假设单段；默认关=逐字节不变
+                                                                     # 泛指闸认靶点、生成提示词注入假设单段（2026-12-02 拍板 A 默认开=闸控为其边界）
 FAKE_NET_NAME = os.environ.get("MTA_FAKE_NET_NAME", "mta-fakenet")
 # 真仓库破局（2026-11-23 外部 AI 协同定稿）：方案 D 线束卡+方案 1 盲意图骨架
 # 注入 gen_tests 提示词。REPO_PROBE=线束卡（治断言瞎猜+脚手架）；INTENT=加盲意图
@@ -246,7 +246,7 @@ GO_STATIC_ENABLED = _flag("MTA_GO_STATIC", False)
 #    包 1；默认关=图/提示词/库行为逐字节不变——关态有 compile 期节点集合断言锁） ——
 # 定位=固定图拓扑内的节点内有界决策循环（开题口径"LLM 规划作为节点产物而非流程控制"：
 # 模型永不决定节点间流转，只决定节点内调哪个能力）。D3 拍板预算默认值 8 步/30k tok/600s。
-AGENT_LOOP_ENABLED = _flag("MTA_AGENT_LOOP", False)
+AGENT_LOOP_ENABLED = _flag("MTA_AGENT_LOOP", True)   # 2026-12-02 拍板 A：cx1 验收配置默认化（闸控/路由均在其下运行；原"默认关待判据"拍板被本次覆盖）
 AGENT_LOOP_MAX_STEPS = int(os.environ.get("MTA_AGENT_LOOP_STEPS", "8") or 8)
 AGENT_LOOP_MAX_TOKENS = int(os.environ.get("MTA_AGENT_LOOP_TOKENS", "30000") or 30000)
 AGENT_LOOP_MAX_SECONDS = int(os.environ.get("MTA_AGENT_LOOP_SECONDS", "600") or 600)
@@ -265,7 +265,7 @@ AGENT_LOOP_OBSERVE_CAP = int(os.environ.get("MTA_AGENT_LOOP_OBSERVE_CAP", "3") o
 # 闸 2 候选 coverage_line>0.985 ∧ n_cases>26.5 → 难：A1 标「方向性」——难格全为 corpus-001、
 # 同批选阈（n=50，准确率 0.98 CI95 [0.94,1.0]）；且经验方向与设计卡 §4.1 原表相反（难格覆盖率≈1.0）。
 # 令 B 预注册 R3/R4 不过则回落 None（闸 2 关）。
-LOOP_ROUTER_ENABLED = _flag("MTA_LOOP_ROUTER", False)
+LOOP_ROUTER_ENABLED = _flag("MTA_LOOP_ROUTER", True)   # 2026-12-02 拍板 A 默认开：闸控 S2 信号 index_hit 依赖 analyze 写入（路由关则闸控退化全含糊）
 LOOP_ROUTER_GATE1 = None                         # 闸 1 阈值：None=恒判难
 LOOP_ROUTER_GATE2 = {"coverage_line_gt": 0.985,  # 覆盖率 > 此值
                      "n_cases_gt": 26.5,         # ∧ 首轮执行结果行数（test_case_results，A1 同口径）> 此值 → 难
@@ -274,14 +274,14 @@ LOOP_ROUTER_GATE2 = {"coverage_line_gt": 0.985,  # 覆盖率 > 此值
 # 干净需求（零歧义信号）不开假设单形态，循环照常但降级 v3 优先项形态（消融 A 臂行为 0/5 误报）。
 # 阈值独立于 LOOP_ROUTER_GATE1——后者 None=恒判难是路由语义，混用会把闸控做成死闸或恒开。
 # 宁可判歧义不判干净：漏开=回到现状，误判干净=误报。
-HYP_GATE_ENABLED = _flag("MTA_HYP_GATE", False)   # 件①：干净需求 run_tool_loop(hyp_sheet=False) → 版本戳 v3-nohyp
+HYP_GATE_ENABLED = _flag("MTA_HYP_GATE", True)   # 件①：干净需求 run_tool_loop(hyp_sheet=False) → 版本戳 v3-nohyp（2026-12-02 拍板 A 默认开；cx1 实证 coupon 误报 0/5、检出 5/5 不降）
 LOOP_ROUTER_HYP_GATE = {"vague_gte": 1,           # S3.vague_words ≥ 此值 → 歧义
                         "need_number": True}      # 零数字∧零状态码也是歧义信号（True=启用）
 # —— 阶段 3·件② 惯例豁免标记（2026-12-01 设计方案-阶段3 §3；默认关=cases 一字不动） ——
 # basis='惯例' 的假设命中（case_hits_hypothesis）且 expected 2-gram 重叠的用例，落库前
 # 确定性改标 expected_basis='惯例'（basis_source.kind=convention_exempt）→ 下游
 # UNFOUNDED_BASIS 命中 → lane=dispute，不进缺陷清单。调用顺序在 D8/D1 之后（豁免最后盖章）。
-CONVENTION_EXEMPT_ENABLED = _flag("MTA_CONVENTION_EXEMPT", False)
+CONVENTION_EXEMPT_ENABLED = _flag("MTA_CONVENTION_EXEMPT", True)   # 件②（2026-12-02 拍板 A 默认开）：basis=惯例 的假设命中用例改标 expected_basis=惯例 → 审计/lane 自动进争议区
 # —— 阶段 3·件③ 工具乙档最小可运行版（2026-12-01 设计方案-阶段3 §4；默认关=能力菜单零新增） ——
 # 工作区内白名单工具：catalog.json 条目 kind=local-script、status∈(verified,active)、语言/applies
 # 匹配、任务内未禁用且已启用数<TOOL_B_MAX_PER_TASK 才入菜单（Capability id=tool_<id>，R0 observe）。

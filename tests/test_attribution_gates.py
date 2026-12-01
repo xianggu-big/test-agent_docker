@@ -276,9 +276,11 @@ def test_evaluate_diff_gate_downgrades_when_ref_also_fails(env, monkeypatch):
 
 
 def test_evaluate_diff_gate_keeps_label_when_ref_passes(env, monkeypatch):
-    """差分闸：对照通过 → 维持高置信产品缺陷（fail-to-pass，不降级）。"""
+    """差分闸：对照通过 → 维持高置信产品缺陷（fail-to-pass，不降级）。
+    （拍板 A 后预期依据审计默认开，本测差分闸语义显式关。）"""
     c, tid, ses = env
     monkeypatch.setattr(config, "DIFF_GATE_ENABLED", True)
+    monkeypatch.setattr(config, "EXPECT_BASIS_AUDIT_ENABLED", False)
     runner = ScriptedRunner([
         (lambda cmd: "--is-inside-work-tree" in cmd, lambda: _R(0, "true\n", "")),
         (lambda cmd: any("^{commit}" in p for p in cmd), lambda: _R(0, "ref123\n", "")),
@@ -294,9 +296,11 @@ def test_evaluate_diff_gate_keeps_label_when_ref_passes(env, monkeypatch):
 
 
 def test_evaluate_diff_gate_unavailable_keeps_heuristic(env, monkeypatch):
-    """工作区非 git 仓库 → 差分闸如实不可用，维持启发式归因（不硬猜）。"""
+    """工作区非 git 仓库 → 差分闸如实不可用，维持启发式归因（不硬猜）。
+    （拍板 A 后预期依据审计默认开，本测启发式归因语义显式关。）"""
     c, tid, ses = env
     monkeypatch.setattr(config, "DIFF_GATE_ENABLED", True)
+    monkeypatch.setattr(config, "EXPECT_BASIS_AUDIT_ENABLED", False)
     runner = ScriptedRunner([
         (lambda cmd: "--is-inside-work-tree" in cmd, lambda: _R(1, "", "fatal: not a git repository"))])
     nodes = make_nodes(GraphDeps(conn=c, runner=runner, registry=None, skills={}))
@@ -306,7 +310,9 @@ def test_evaluate_diff_gate_unavailable_keeps_heuristic(env, monkeypatch):
 
 
 def test_evaluate_flags_off_never_touches_container(env, monkeypatch):
-    """默认全关：evaluate 不发任何容器命令，旧行为逐字节不变（499 基线保护）。"""
+    """默认全关：evaluate 不发任何容器命令，旧行为逐字节不变（499 基线保护）。
+    （拍板 A 后预期依据审计默认开，本测关态语义显式关。）"""
+    monkeypatch.setattr(config, "EXPECT_BASIS_AUDIT_ENABLED", False)
     c, tid, ses = env
     runner = ScriptedRunner([])          # 任何容器命令都会 AssertionError
     nodes = make_nodes(GraphDeps(conn=c, runner=runner, registry=None, skills={}))
@@ -320,6 +326,7 @@ def test_evaluate_flaky_rerun_marks_reason(env, monkeypatch):
     """连跑 k 次 pass/fail 混合 → stop_reason 标 flaky（证据降级，不改 taxonomy）。"""
     c, tid, ses = env
     monkeypatch.setattr(config, "FLAKY_RERUNS", 2)
+    monkeypatch.setattr(config, "EXPECT_BASIS_AUDIT_ENABLED", False)   # 拍板 A 后默认开：本测 flaky 语义
     seq = iter([_R(0, "1 passed in 0.1s\n", ""), _R(1, "1 failed\n", "")])
     runner = ScriptedRunner([
         (lambda cmd: cmd[:3] == ["python", "-m", "pytest"], lambda: next(seq))])

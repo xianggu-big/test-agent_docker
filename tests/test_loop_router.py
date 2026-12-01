@@ -216,6 +216,7 @@ def test_strategy_判难_走循环且route进out(tmp_path, monkeypatch):
 def test_strategy_路由关_返回值无route键_不调gate1(tmp_path, monkeypatch):
     from test_agent.graph import agent_nodes
     monkeypatch.setattr(config, "LOOP_ROUTER_ENABLED", False)
+    monkeypatch.setattr(config, "HYP_GATE_ENABLED", False)   # 拍板 A 后默认开：本测关态须双关（闸控也写 route）
     monkeypatch.setattr(config, "AGENT_LOOP_ENABLED", True)
     monkeypatch.setattr(agent_nodes, "run_tool_loop",
                         lambda *a, **k: {"payload": {"strategy": {}}, "steps": 1, "stop": "goal_met",

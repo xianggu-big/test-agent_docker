@@ -84,11 +84,10 @@ def test_D1_不命中不变(monkeypatch):
 
 
 def test_D1_旗标关_cases一字不动(monkeypatch):
-    """默认关（两旗标任一关）→ 入口直接返回空清单，cases 深拷贝逐字相同（路径逐字节不变）。"""
+    """关态（两旗标任一关）→ 入口直接返回空清单，cases 深拷贝逐字相同（路径逐字节不变）。
+    （2026-12-02 拍板 A：两旗标默认开=cx1 验收底座，关态覆盖改显式 setattr——delenv 不回退 import 时值。）"""
     import copy
-    monkeypatch.delenv("MTA_BASIS_INHERIT", raising=False)
-    monkeypatch.delenv("MTA_HYPOTHESIS", raising=False)
-    assert _config.BASIS_INHERIT_ENABLED is False and _config.HYPOTHESIS_SHEET_ENABLED is False
+    assert _config.BASIS_INHERIT_ENABLED is True and _config.HYPOTHESIS_SHEET_ENABLED is True
     for inherit_on, hyp_on in ((False, False), (False, True), (True, False)):
         monkeypatch.setattr(_config, "BASIS_INHERIT_ENABLED", inherit_on)
         monkeypatch.setattr(_config, "HYPOTHESIS_SHEET_ENABLED", hyp_on)
@@ -121,10 +120,11 @@ def test_阶段3关态_惯例假设在场_四旗标全关_cases不动(monkeypatc
     """gen_tests cases 不变（关态承诺 §7）：D1 入口四旗标全关返回 []，即便 strat 带
     惯例假设、用例命中靶点且 expected 重叠也一字不改（件②豁免不在此路径，落库前才可能盖章）。"""
     import copy
-    monkeypatch.delenv("MTA_BASIS_INHERIT", raising=False)
-    monkeypatch.delenv("MTA_HYPOTHESIS", raising=False)
-    monkeypatch.delenv("MTA_CONVENTION_EXEMPT", raising=False)
-    monkeypatch.delenv("MTA_HYP_GATE", raising=False)
+    # 2026-12-02 拍板 A：四旗标默认开，关态覆盖改显式 setattr（delenv 不回退 import 时值）
+    monkeypatch.setattr(_config, "BASIS_INHERIT_ENABLED", False)
+    monkeypatch.setattr(_config, "HYPOTHESIS_SHEET_ENABLED", False)
+    monkeypatch.setattr(_config, "CONVENTION_EXEMPT_ENABLED", False)
+    monkeypatch.setattr(_config, "HYP_GATE_ENABLED", False)
     cases = [_case("test_digit", "has_digit", "模型推断", expected="无数字返回 False")]
     before = copy.deepcopy(cases)
     assert _inherit_basis_from_hypotheses(cases, {"hypotheses": _HYPS}) == []
@@ -194,9 +194,9 @@ def test_件2_模板槽位跳过(monkeypatch):
 
 
 def test_件2_旗标关_cases一字不动(monkeypatch):
-    """默认关（两旗标任一关）→ 返回空清单，cases 深拷贝逐字相同（关态承诺 §7）。"""
-    monkeypatch.delenv("MTA_CONVENTION_EXEMPT", raising=False)
-    monkeypatch.delenv("MTA_HYPOTHESIS", raising=False)
+    """关态（两旗标任一关）→ 返回空清单，cases 深拷贝逐字相同（关态承诺 §7；拍板 A 后关态由显式 setattr 覆盖）。"""
+    monkeypatch.setattr(_config, "CONVENTION_EXEMPT_ENABLED", False)
+    monkeypatch.setattr(_config, "HYPOTHESIS_SHEET_ENABLED", False)
     for exempt_on, hyp_on in ((False, False), (False, True), (True, False)):
         monkeypatch.setattr(_config, "CONVENTION_EXEMPT_ENABLED", exempt_on)
         monkeypatch.setattr(_config, "HYPOTHESIS_SHEET_ENABLED", hyp_on)
@@ -337,14 +337,12 @@ def test_D1_模板槽位用例跳过与不可继承依据过滤():
     assert inherit_basis(cases, [{"id": "H1", "target": "", "basis": "需求明示"}]) == []   # 空靶点
 
 
-def test_D1_旗标默认关(monkeypatch):
-    """默认关（同 _flag() 同款）：未设环境变量=False；MTA_BASIS_INHERIT=1 才开。"""
-    monkeypatch.delenv("MTA_BASIS_INHERIT", raising=False)
-    assert _config.BASIS_INHERIT_ENABLED is False
+def test_D1_flag环境覆盖语义(monkeypatch):
+    """_flag() env 语义：MTA_BASIS_INHERIT=1→True、off→False（模块默认 2026-12-02 拍板 A 起 True，env 永远可覆盖）。"""
     monkeypatch.setenv("MTA_BASIS_INHERIT", "1")
-    assert _config._flag("MTA_BASIS_INHERIT", False) is True
+    assert _config._flag("MTA_BASIS_INHERIT", True) is True
     monkeypatch.setenv("MTA_BASIS_INHERIT", "off")
-    assert _config._flag("MTA_BASIS_INHERIT", False) is False
+    assert _config._flag("MTA_BASIS_INHERIT", True) is False
 
 
 def test_D1_老库自动补列basis_source(tmp_path):

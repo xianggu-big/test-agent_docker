@@ -146,7 +146,8 @@ def test_diagnose_digest_lists_failure_and_signals():
 # ---------- AL-5：提示词 v3 + 泛指机器闸 ----------
 
 def test_prompt_version_v3():
-    assert AGENT_LOOP_PROMPT_VERSION == "v3"
+    """基戳随拍板 A（2026-12-02）升 v4（HYPOTHESIS 默认开）；干净需求经闸控报 v3-nohyp。"""
+    assert AGENT_LOOP_PROMPT_VERSION == "v4"
 
 
 def test_v3_example_names_real_symbols_and_passes_gates():

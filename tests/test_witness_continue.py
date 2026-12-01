@@ -73,6 +73,7 @@ def test_v8_on_witness_accumulates_and_fingerprint_excludes_it(tmp_path, monkeyp
 def test_v8_on_only_witness_left_continues_then_stops_on_target(tmp_path, monkeypatch):
     """开关开：后续轮只剩证人失败——覆盖低继续补测、达标后以证人上报终态 stop。"""
     monkeypatch.setattr(config, "WITNESS_CONTINUE_ENABLED", True)
+    monkeypatch.setattr(config, "EXPECT_BASIS_AUDIT_ENABLED", False)   # 拍板 A 后默认开：本测证人语义，关审计免降级干扰
     c, nodes, tid, ses = _make_env(tmp_path, monkeypatch)
     base = {"task_id": tid, "session_id": ses,
             "witness_nodeids": ["test_cart.py::test_witness"],
@@ -93,6 +94,7 @@ def test_v8_on_only_witness_left_continues_then_stops_on_target(tmp_path, monkey
 def test_v8_off_behavior_unchanged(tmp_path, monkeypatch):
     """开关关（默认）：product_defect 首轮 stop，witness 恒空、指纹含证人失败。"""
     monkeypatch.setattr(config, "WITNESS_CONTINUE_ENABLED", False)
+    monkeypatch.setattr(config, "EXPECT_BASIS_AUDIT_ENABLED", False)   # 拍板 A 后默认开：本测关态语义
     c, nodes, tid, ses = _make_env(tmp_path, monkeypatch)
     state = {"task_id": tid, "session_id": ses, "round_no": 1,
              "last_exit": 1, "last_stdout": _stdout(WITNESS_FAIL, "100%"),

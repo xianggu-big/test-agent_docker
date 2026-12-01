@@ -9,6 +9,7 @@ import types
 
 import pytest
 
+from test_agent import config
 from test_agent.skills import capabilities as caps
 from test_agent.skills import tool_loop
 from test_agent.skills.capabilities import CapResult, TaskCtx
@@ -212,9 +213,10 @@ def test_observation_warns_when_observe_cap_exhausted(tmp_path, monkeypatch):
 # ---------- 任务5 v1（2026-11-22）：finish 引导——断链修复+三问+示例+重复计数+版本戳 ----------
 
 def test_prompt_version_v1():
-    """版本戳常量（2×2 可比性防线：v0/v1/v2/v3 对照必注明）。"""
+    """版本戳常量（2×2 可比性防线：跨版对照必注明）。2026-12-02 拍板 A：HYPOTHESIS
+    默认开 → 基戳 v4；干净需求经闸控降 v3-nohyp（cx1 口径）。"""
     from test_agent.skills.prompt_library import AGENT_LOOP_PROMPT_VERSION
-    assert AGENT_LOOP_PROMPT_VERSION == "v3"
+    assert AGENT_LOOP_PROMPT_VERSION == "v4"
 
 
 # ---------- Q4（2026-11-26）：示例机器可核对——示例 ⊆ 菜单、示例参数 ⊆ schema ----------
@@ -232,8 +234,10 @@ def _example_priorities():
     return json.loads(AGENT_STRATEGY_FINISH_EXAMPLE[idx:])["strategy"]["priorities"]
 
 
-def test_strategy_finish_example_injected_verbatim():
-    """示例原样注入 strategy 系统提示词，且不混入 diagnose（防断链、防模式串味）。"""
+def test_strategy_finish_example_injected_verbatim(monkeypatch):
+    """示例原样注入 strategy 系统提示词，且不混入 diagnose（防断链、防模式串味）。
+    （拍板 A 后默认注入 v4 假设单示例；v3 示例注入语义由旗标关覆盖。）"""
+    monkeypatch.setattr(config, "HYPOTHESIS_SHEET_ENABLED", False)
     assert AGENT_STRATEGY_FINISH_EXAMPLE in build_agent_decide_system("strategy")
     assert AGENT_STRATEGY_FINISH_EXAMPLE not in build_agent_decide_system("diagnose")
 
@@ -255,11 +259,12 @@ def test_strategy_finish_example_args_hints_pass_schema():
         assert err is None, f"{p['capability_id']} 的示例参数不过 schema：{err}"
 
 
-def test_decide_system_strategy_has_finish_key_and_example():
+def test_decide_system_strategy_has_finish_key_and_example(monkeypatch):
     """断链修复验收：strategy 模式系统提示词必须含 finish 产物键说明（priorities）
     + 最小 finish 示例 + 三问判定锚（此前 build_agent_decide_system 零调用方
-    =从未注入，策略产物零出现的根因之一）。"""
+    =从未注入，策略产物零出现的根因之一）。拍板 A 后默认 v4，v3 语义由旗标关覆盖。"""
     from test_agent.skills.prompt_library import build_agent_decide_system
+    monkeypatch.setattr(config, "HYPOTHESIS_SHEET_ENABLED", False)
     s = build_agent_decide_system("strategy")
     assert '"strategy"' in s and "priorities" in s, "finish 产物键说明必须在"
     assert '"action": "finish"' in s and "evidence_plan" in s, "finish 示例必须在"
@@ -276,10 +281,11 @@ def test_decide_system_diagnose_has_discipline_not_strategy_example():
 
 # ---------- 阶段 3（2026-12-01 设计方案 §7）：关态逐字节不变锁（实现前先立锁） ----------
 
-def test_阶段3关态_decide_system逐字公式锁():
+def test_阶段3关态_decide_system逐字公式锁(monkeypatch):
     """四旗标关：strategy/diagnose 两模式系统提示词与旧拼装公式逐字相同（关态承诺 §7）。
     commit2 给 build_agent_decide_system 加 hyp_sheet 形参后，本锁防关态输出漂移——
-    默认 None 路径必须与旧行为逐字节一致。"""
+    默认 None 路径必须与旧行为逐字节一致。拍板 A 后旗标默认开，关态由显式 setattr 覆盖。"""
+    monkeypatch.setattr(config, "HYPOTHESIS_SHEET_ENABLED", False)
     from test_agent.skills.prompt_library import (AGENT_DECIDE_SYSTEM,
                                                   AGENT_DIAGNOSE_DISCIPLINE,
                                                   AGENT_DIAGNOSE_FINISH_EXAMPLE,
@@ -301,7 +307,7 @@ def test_阶段3关态_run_tool_loop默认版本戳与返回结构锁(tmp_path, 
     from test_agent.skills.prompt_library import AGENT_LOOP_PROMPT_VERSION
     result, _ = _run(tmp_path, [json.dumps({"action": "finish", "summary": "读完收尾"})],
                      monkeypatch=monkeypatch)
-    assert result["prompt_version"] == AGENT_LOOP_PROMPT_VERSION == "v3"
+    assert result["prompt_version"] == AGENT_LOOP_PROMPT_VERSION == "v4"   # 拍板 A（2026-12-02）：HYPOTHESIS 默认开
     assert set(result) == {"stop", "steps", "used", "evidence", "payload", "prompt_version"}
     assert result["stop"] == "goal_met" and result["payload"]["summary"] == "读完收尾"
 
@@ -320,7 +326,7 @@ def test_阶段3_hyp_sheetFalse_真循环_版本戳v3nohyp(tmp_path, monkeypatch
     r_true = tool_loop.run_tool_loop(_deps(), _ctx(tmp_path), "目标", "strategy", b,
                                      "agent_strategy", hyp_sheet=True)
     from test_agent.skills.prompt_library import AGENT_LOOP_PROMPT_VERSION
-    assert r_true["prompt_version"] == AGENT_LOOP_PROMPT_VERSION == "v3"
+    assert r_true["prompt_version"] == AGENT_LOOP_PROMPT_VERSION == "v4"   # 拍板 A（2026-12-02）
 
 
 def test_observation_shows_repeat_counts(tmp_path):

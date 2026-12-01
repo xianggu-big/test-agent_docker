@@ -238,13 +238,13 @@ def test_toolb_entry_invisible_to_plugin_runtime(tmp_path):
     assert "plugin.tool.defect.evidence" not in ids, "digest 空=runtime 不拾取"
 
 
-def test_stage3_flags_default_off():
-    """两旗标默认关 + 上限=2（新旗标默认关铁律）。"""
+def test_stage3_flags_default_states():
+    """默认态（2026-12-02 拍板 A）：件①②默认开（cx1 验收配置）；件③④维持默认关（新旗标默认关铁律）。"""
     assert config.TOOL_B_ENABLED is False
     assert config.AGENT_LOOP_BUDGET_ENABLED is False
-    # 复审补锁（2026-12-01）：件①②两旗标对称断言
-    assert config.HYP_GATE_ENABLED is False
-    assert config.CONVENTION_EXEMPT_ENABLED is False
+    # 拍板 A（2026-12-02）：件①②对称断言翻默认开
+    assert config.HYP_GATE_ENABLED is True
+    assert config.CONVENTION_EXEMPT_ENABLED is True
     assert config.TOOL_B_MAX_PER_TASK == 2
 
 

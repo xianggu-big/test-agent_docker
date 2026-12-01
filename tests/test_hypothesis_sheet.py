@@ -18,8 +18,9 @@ from test_agent.skills.tool_loop import _strategy_is_generic
 
 # ---------- 旗标 ----------
 
-def test_旗标默认关():
-    assert config.HYPOTHESIS_SHEET_ENABLED is False
+def test_旗标默认开_拍板A():
+    """2026-12-02 拍板 A（cx1 验收配置默认化）：假设单默认开，边界=闸控+惯例豁免。"""
+    assert config.HYPOTHESIS_SHEET_ENABLED is True
 
 
 # ---------- 机器闸：假设单形态的泛指判定 ----------
@@ -73,7 +74,9 @@ def test_priorities_形态行为不变():
 
 # ---------- 提示词 v4（旗标开才生效） ----------
 
-def test_关_提示词保持v3():
+def test_关_提示词保持v3(monkeypatch):
+    """旗标关 → v3 优先项形态（拍板 A 后默认开，关态由显式 setattr 覆盖）。"""
+    monkeypatch.setattr(config, "HYPOTHESIS_SHEET_ENABLED", False)
     s = build_agent_decide_system("strategy")
     assert "priorities" in s and "hypotheses" not in s
 
@@ -171,7 +174,8 @@ def test_目标提取_priorities形态不变():
 def test_阶段3_hyp_sheetFalse_旗标开_走v3分支逐字(monkeypatch):
     """闸控格：旗标开（v4 族）但闸控判干净 → hyp_sheet=False 走 v3 键/示例分支，
     输出与旗标关基线逐字相同（v3 优先项形态）——False 分支原样复用既有代码。"""
-    s_v3_baseline = build_agent_decide_system("strategy")          # 旗标默认关基线
+    monkeypatch.setattr(config, "HYPOTHESIS_SHEET_ENABLED", False)
+    s_v3_baseline = build_agent_decide_system("strategy")          # 旗标关基线（拍板 A 后显式关）
     monkeypatch.setattr(config, "HYPOTHESIS_SHEET_ENABLED", True)
     s_forced = build_agent_decide_system("strategy", hyp_sheet=False)
     assert s_forced == s_v3_baseline
@@ -187,8 +191,9 @@ def test_阶段3_hyp_sheetNone_旗标开_仍走v4(monkeypatch):
 
 
 def test_阶段3_hyp_sheetTrue_旗标关_强制v4(monkeypatch):
-    """对称语义：hyp_sheet=True 旗标关时强制假设单形态（闸控格不会用到，锁语义防漂）。"""
-    assert config.HYPOTHESIS_SHEET_ENABLED is False
+    """对称语义：hyp_sheet=True 旗标关时强制假设单形态（闸控格不会用到，锁语义防漂；
+    拍板 A 后默认开，旗标关由显式 setattr 覆盖）。"""
+    monkeypatch.setattr(config, "HYPOTHESIS_SHEET_ENABLED", False)
     s = build_agent_decide_system("strategy", hyp_sheet=True)
     assert "hypotheses" in s and "假设单形态" in s
 
