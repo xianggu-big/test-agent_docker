@@ -146,6 +146,16 @@ def classify_failure(exit_code: int, stdout: str, stderr: str) -> str:
         m = re.search(r"^\s*at\s+(\S+)", text, re.M)
         if m and re.search(r"evalmachine|test_gen_r\d|test_imported|test_gen_fb", m.group(1)):
             return "case_defect"
+        # php TypeError 帧归属（QP，2026-12-02，R1b tid 2999 实锤）：phpunit 压缩单行
+        # "TypeError: /work/TestGenR1.php:16"——无 `at` 帧，上面 jest 分支放行后被
+        # FAILED 分支吞成 product_defect → 首轮停判假缺陷（0 过 22 败，29/32 条为
+        # 生成脚本自身 TypeError）。PHP TypeError 在调用处抛出，帧指向生成物
+        # （TestGen*/test_imported）=用例侧坏 → case_defect（go panic 帧归属/A1 语义
+        # 对齐）；帧指向被测源=产品真抛类型错，不入此分支（防反向误诊，A1 同款）。
+        pm = re.search(r"\b(?:TypeError|ReferenceError)\b[^\n]*?"
+                       r"\b((?:\S*/)?(?:TestGen\w+|test_?imported\w*)\.php):\d+", text)
+        if pm:
+            return "case_defect"
     # Go panic 帧归属（白包阶段3，S6 堆栈归因分支；A1 语义对齐）：首个非 stdlib .go 帧
     # 指向生成测试文件（TestGen*_test.go）→ case_defect；指向被测源（或全 stdlib 无法
     # 定位）→ product_defect。go_adapter 统一文本保留 panic 段（探针实锤形态：
