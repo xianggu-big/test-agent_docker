@@ -29,6 +29,13 @@ _INTERACTIVE_RE = re.compile(
 _FORM_RE = re.compile(r"<form\b|<table\b|<ul\b|<ol\b", re.I)
 _HTTP_FRAMEWORK_RE = re.compile(
     r"from\s+(fastapi|flask|django|starlette|aiohttp)|import\s+(fastapi|flask)", re.M)
+# A4（总包 v3 2026-12-02）：Go HTTP 框架信号补全（F-1109-02 ①探测面）——gin/echo/
+# chi/net-http 的 import 或注册形态；has_http_framework 语义="HTTP 框架存在"，
+# 语言由 lang_eq 区分
+_GO_HTTP_RE = re.compile(
+    r"gin\.|echo\.New|chi\.New|\"github\.com/gin-gonic/gin\""
+    r"|\"github\.com/labstack/echo\"|\"github\.com/go-chi/chi\""
+    r"|\bnet/http\"", re.M)
 _SKIP = {".git", "__pycache__", "node_modules", "vendor", ".venv", "venv", "dist", "build"}
 
 
@@ -84,6 +91,15 @@ def extract_route_features(ws: str | Path, max_samples: int = 400) -> dict:
                     f["has_http_framework"] = True
                 if "__main__" in head:
                     f["has_cli_entry"] = True
+            except OSError:
+                pass
+        elif s == ".go" and http_sampled < 120:
+            # A4：Go HTTP 框架信号（gin/echo/chi/net-http）——与 py 同采样预算
+            http_sampled += 1
+            try:
+                head = p.read_text(encoding="utf-8", errors="ignore")[:8000]
+                if _GO_HTTP_RE.search(head):
+                    f["has_http_framework"] = True
             except OSError:
                 pass
     if f["has_package_json"] and not f["has_cli_entry"]:
