@@ -98,6 +98,12 @@ def build_config_json(conn, image: str | None = None) -> str:
         "expect_basis_audit_enabled": bool(config.EXPECT_BASIS_AUDIT_ENABLED),
         "basis_clause_enabled": bool(config.BASIS_CLAUSE_ENABLED),
         "basis_scope_enabled": bool(config.BASIS_SCOPE_ENABLED),
+        # Q0/Q1~A2（总包 v3 2026-12-02）：验收批旗标进快照（翻默认开前验收必核）
+        "expect_anchor_enabled": bool(config.EXPECT_ANCHOR_ENABLED),
+        "pitfall_kb_enabled": bool(config.PITFALL_KB_ENABLED),
+        "db_combo_enabled": bool(config.DB_COMBO_ENABLED),
+        "concurrency_gen_enabled": bool(config.CONCURRENCY_GEN_ENABLED),
+        "ui_idem_b3_enabled": bool(config.UI_IDEM_B3_ENABLED),
         "tool_b_enabled": bool(config.TOOL_B_ENABLED),
         "agent_loop_budget_enabled": bool(config.AGENT_LOOP_BUDGET_ENABLED),
     }
