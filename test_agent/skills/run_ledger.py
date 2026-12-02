@@ -97,6 +97,7 @@ def build_config_json(conn, image: str | None = None) -> str:
         "basis_inherit_enabled": bool(config.BASIS_INHERIT_ENABLED),
         "expect_basis_audit_enabled": bool(config.EXPECT_BASIS_AUDIT_ENABLED),
         "basis_clause_enabled": bool(config.BASIS_CLAUSE_ENABLED),
+        "basis_scope_enabled": bool(config.BASIS_SCOPE_ENABLED),
         "tool_b_enabled": bool(config.TOOL_B_ENABLED),
         "agent_loop_budget_enabled": bool(config.AGENT_LOOP_BUDGET_ENABLED),
     }

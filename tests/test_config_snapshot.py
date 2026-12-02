@@ -17,7 +17,7 @@ EXPECTED_FLAG_KEYS = {
     "loop_router_enabled", "hyp_gate_enabled", "convention_exempt_enabled",
     "hypothesis_sheet_enabled", "basis_inherit_enabled",
     "expect_basis_audit_enabled", "basis_clause_enabled",
-    "tool_b_enabled", "agent_loop_budget_enabled",
+    "basis_scope_enabled", "tool_b_enabled", "agent_loop_budget_enabled",
 }
 
 
@@ -35,8 +35,9 @@ def test_config_snapshot_flags_keys_complete(tmp_path):
     assert flags["basis_inherit_enabled"] is True
     assert flags["expect_basis_audit_enabled"] is True
     assert flags["loop_router_enabled"] is True
-    # 维持关三件
+    # 维持关（R6 立项：BASIS_SCOPE 默认关=审计判定面零变化）
     assert flags["basis_clause_enabled"] is False
+    assert flags["basis_scope_enabled"] is False
     assert flags["tool_b_enabled"] is False
     assert flags["agent_loop_budget_enabled"] is False
     # 版本戳与镜像仍在

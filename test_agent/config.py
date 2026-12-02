@@ -282,6 +282,7 @@ LOOP_ROUTER_HYP_GATE = {"vague_gte": 1,           # S3.vague_words ≥ 此值 �
 # 确定性改标 expected_basis='惯例'（basis_source.kind=convention_exempt）→ 下游
 # UNFOUNDED_BASIS 命中 → lane=dispute，不进缺陷清单。调用顺序在 D8/D1 之后（豁免最后盖章）。
 CONVENTION_EXEMPT_ENABLED = _flag("MTA_CONVENTION_EXEMPT", True)   # 件②（2026-12-02 拍板 A 默认开）：basis=惯例 的假设命中用例改标 expected_basis=惯例 → 审计/lane 自动进争议区
+BASIS_SCOPE_ENABLED = _flag("MTA_BASIS_SCOPE", False)   # R6 数字锚加端点限定（2026-12-02 立项卡，默认关=审计判定面零变化）：引用状态码的期望子句，码不在需求原文或资源与码所在需求行无交集 → 判不可溯（不看依据标签，根治在 oracle）
 # —— 阶段 3·件③ 工具乙档最小可运行版（2026-12-01 设计方案-阶段3 §4；默认关=能力菜单零新增） ——
 # 工作区内白名单工具：catalog.json 条目 kind=local-script、status∈(verified,active)、语言/applies
 # 匹配、任务内未禁用且已启用数<TOOL_B_MAX_PER_TASK 才入菜单（Capability id=tool_<id>，R0 observe）。

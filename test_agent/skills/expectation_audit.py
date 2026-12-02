@@ -31,7 +31,16 @@ def _req_supports(expected: str, req_text: str) -> bool:
     coupon 误报 0→3/5 全是惯例断言，单信号"可溯"会放走误报）。不用 2-gram——
     主题词与通用词（"返回""应"）会假阳性。取舍仍是宁漏判不误判。"""
     if config.BASIS_CLAUSE_ENABLED:            # 阶段 2·D2 子句级对齐（默认关：下面原函数体一字不动）
-        return _req_supports_clause(expected, req_text)
+        base = _req_supports_clause(expected, req_text)
+    else:
+        base = _req_supports_base(expected, req_text)
+    if config.BASIS_SCOPE_ENABLED and base and _code_clauses_unanchored(expected, req_text):
+        return False    # R6 否决：状态码子句未锚上需求（码不在原文/资源零交集），见下方 R6 段
+    return base
+
+
+def _req_supports_base(expected: str, req_text: str) -> bool:
+    """（原 _req_supports 函数体，R6 拆出：scope 否决叠在 base 之上，base 语义原样。）"""
     exp = expected or ""
     req_low = (req_text or "").lower()
     if not exp.strip() or not req_low.strip():
@@ -156,10 +165,65 @@ def _case_index(conn, task_id: int) -> dict[str, tuple[str, str]]:
 
 
 def is_unfounded(basis: str, expected: str, req_text: str) -> bool:
-    """无依据 = 预期在需求里找不到线索，且依据标签属常识/推断一类（或未登记）。"""
+    """无依据 = 预期在需求里找不到线索，且依据标签属常识/推断一类（或未登记）。
+    R6（MTA_BASIS_SCOPE 开）：引用状态码的结论子句未锚上需求 → **不看依据标签**
+    直接判无据——两型误报实锤（I1-B 3/5、R1 面板 coupon 3/10）都被标"需求明示"，
+    标签面治不了，根治在 oracle（立项卡 2026-12-02 §1）。"""
     basis = basis or "（未登记）"
+    if config.BASIS_SCOPE_ENABLED and _code_clauses_unanchored(expected or "",
+                                                              req_text or ""):
+        return True
     return (not _req_supports(expected or "", req_text)) and (
         any(k in basis for k in UNFOUNDED_BASIS) or basis == "（未登记）")
+
+
+# ---- R6 数字锚加端点限定（MTA_BASIS_SCOPE，默认关；docs/任务卡-R6-…-立项-20261202.md §1） ----
+# 只否决"引用状态码的结论子句"：①码不在需求原文任何位置 → 未锚上；②码在需求但码所在
+# 需求行与子句零资源交集（EN 词/CN 4-gram）→ 跨资源蹭码。无状态码的子句不碰
+# （保护 corpus-001"→False"类真检出与全部非 HTTP 断言）。状态语境守卫：子句须含
+# status/状态/HTTP/返回/码 之一才认作"引用状态码"——纯输入值数字（code='ABC123'、
+# 时长 100）不算，防止把输入值当契约码误降级。
+_SCOPE_CODE_CTX_RE = re.compile(r"status|状态|[Hh]ttp|HTTP|返回|码")
+_SCOPE_LINE_SPLIT_RE = re.compile(r"[。；;！!？?\n\r]")
+
+
+_SCOPE_GENERIC_EN = frozenset({"get", "post", "put", "delete", "patch", "http", "https", "api"})
+
+
+def _code_scope_ok(cl: str, req_text: str) -> bool:
+    """码在需求里：看码所在需求行与子句是否有资源交集（非通用 EN 词 / CN 4-gram 任一命中；
+    GET/POST 等方法词两行都有，不算资源证据）。"""
+    codes = set(re.findall(r"\d{3}", cl))
+    for line in _SCOPE_LINE_SPLIT_RE.split(req_text or ""):
+        if not any(re.search(rf"(?<![\d.]){n}(?![\d.])", line) for n in codes):
+            continue
+        line_low = line.lower()
+        if any(t.lower() not in _SCOPE_GENERIC_EN and t.lower() in line_low
+               for t in _WORD_RE.findall(cl)):
+            return True
+        for run in _CN_RUN_RE.findall(cl):
+            if any(run[i:i + 4] in line for i in range(len(run) - 3)):
+                return True
+    return False
+
+
+def _code_clauses_unanchored(expected: str, req_text: str) -> bool:
+    """True = 存在引用状态码的结论子句且未锚上需求（码不在原文，或码行与子句零资源交集）。
+    没有引用状态码的结论子句 → False（本判定不生效，其余口径不变）。"""
+    exp = expected or ""
+    req_text = req_text or ""
+    code_clauses = [c for c in _clauses(exp)
+                    if _clause_has_conclusion(c) and _SCOPE_CODE_CTX_RE.search(c)
+                    and re.search(r"\d{3}", c)]
+    if not code_clauses:
+        return False
+    for cl in code_clauses:
+        codes = re.findall(r"\d{3}", cl)
+        if not any(re.search(rf"(?<![\d.]){n}(?![\d.])", req_text) for n in codes):
+            return True                    # 码完全不在需求原文（含糊需求实锤形态）
+        if not _code_scope_ok(cl, req_text):
+            return True                    # 码在需求但码行与子句零资源交集（跨资源蹭码形态）
+    return False
 
 
 def audit_retained_failures(conn, task_id: int, stdout: str,
