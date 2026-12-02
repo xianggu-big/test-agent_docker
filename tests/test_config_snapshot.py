@@ -35,9 +35,9 @@ def test_config_snapshot_flags_keys_complete(tmp_path):
     assert flags["basis_inherit_enabled"] is True
     assert flags["expect_basis_audit_enabled"] is True
     assert flags["loop_router_enabled"] is True
-    # 维持关（R6 立项：BASIS_SCOPE 默认关=审计判定面零变化）
+    # 维持关两件；R6 验收 PASS 后拍板翻默认开（2026-12-02）
     assert flags["basis_clause_enabled"] is False
-    assert flags["basis_scope_enabled"] is False
+    assert flags["basis_scope_enabled"] is True
     assert flags["tool_b_enabled"] is False
     assert flags["agent_loop_budget_enabled"] is False
     # 版本戳与镜像仍在
