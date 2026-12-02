@@ -293,6 +293,7 @@ UI_IDEM_B3_ENABLED = _flag("MTA_UI_IDEM_B3", False)    # B3 幂等路线增强�
 CONCURRENCY_GEN_ENABLED = _flag("MTA_CONCURRENCY_GEN", False)  # A2 并发编排用例生成（总包 v3 2026-12-02）：ThreadPoolExecutor 同 payload N=8 并发，oracle=无5xx（普适）+一致性（2xx数==db新增行数）+唯一/上限（调用方显式声明不猜库存字段）。默认关=Q6 靶场验收批后待拍板
 FORM_ROUTES_ENABLED = _flag("MTA_FORM_ROUTES", False)     # B1 表单交互路线（总包 v3 2026-12-02）：HTML 静态提取 required/maxlength/pattern/type 约束→等价类校验场景模板（零 LLM），断言双通道=原生 validationMessage 或页面提示变化。默认关=Q10 靶场验收批后待拍板
 NETWORK_ROUTES_ENABLED = _flag("MTA_NETWORK_ROUTES", False)  # B2 网络条件注入路线（总包 v3 2026-12-02）：离线/route.abort/延迟/慢网连点四态场景模板（零 LLM），oracle=不崩(body在+零pageerror)+反馈面如实记录（弱 oracle 不硬断）。默认关=Q10 靶场验收批后待拍板
+STORAGE_AUDIT_ENABLED = _flag("MTA_STORAGE_AUDIT", False)    # C1 localStorage/token 敏感信息断言（总包 v3 2026-12-02）：静态层=存储写入面+高危键名线索扫描；动态层=Playwright 三存储全量读+敏感词表法（值脱敏不落原值）。默认关=Q14 靶场验收批后待拍板
 # —— 阶段 3·件③ 工具乙档最小可运行版（2026-12-01 设计方案-阶段3 §4；默认关=能力菜单零新增） ——
 # 工作区内白名单工具：catalog.json 条目 kind=local-script、status∈(verified,active)、语言/applies
 # 匹配、任务内未禁用且已启用数<TOOL_B_MAX_PER_TASK 才入菜单（Capability id=tool_<id>，R0 observe）。
