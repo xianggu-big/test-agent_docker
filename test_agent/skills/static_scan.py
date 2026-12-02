@@ -36,6 +36,19 @@ _CROSS_LINE_PATTERNS = [
 ]
 _RISK_PATTERNS = [
     ("裸 sleep（时序依赖嫌疑）", re.compile(r"\b(sleep\(|Thread\.sleep|time\.Sleep)\b")),
+    # —— C3 安全规则扩展（总包 v3 2026-12-02；解锁 F-W3 XSS 汇点 / B-B10 SQL 拼接）——
+    # 静态模式定位是"线索"不是"缺陷"（模块头口径不变）：命中=测试设计应聚焦的安全面
+    ("XSS 汇点 innerHTML 赋值", re.compile(r"\.innerHTML\s*=")),
+    ("XSS 汇点 outerHTML 赋值", re.compile(r"\.outerHTML\s*=")),
+    ("XSS 汇点 dangerouslySetInnerHTML", re.compile(r"dangerouslySetInnerHTML")),
+    ("XSS 汇点 v-html", re.compile(r"v-html\s*=")),
+    ("XSS 汇点 document.write", re.compile(r"document\.write\s*\(")),
+    ("SQL 拼接（字符串 + 变量）", re.compile(
+        r"[\"']\s*(SELECT|INSERT\s+INTO|UPDATE|DELETE\s+FROM)\b.*?[\"']\s*\+\s*\w", re.I)),
+    ("SQL 拼接（f-string 内插）", re.compile(
+        r"f[\"'][^\"']*\bSELECT\b[^\"']*\{", re.I)),
+    ("SQL 拼接（execute 拼变量）", re.compile(
+        r"execute\s*\(\s*[\"'][^\"']*[\"']\s*\+", re.I)),
 ]
 
 
