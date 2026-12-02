@@ -71,3 +71,24 @@ def delete_order(oid: int):
     if cur.rowcount == 0:
         raise HTTPException(status_code=404, detail="order not found")
     return None
+
+
+# ---- A2 并发靶场端点（B-B5 超卖真机对象）：库存 1 的秒杀——N 并发抢购应恰 1 单成功 ----
+_FLASH_STOCK = {"qty": 1}
+
+
+class FlashIn(BaseModel):
+    buyer: str = Field(min_length=1, max_length=30)
+
+
+@app.post("/flash-sale", status_code=201, responses={409: {"description": "sold out"}})
+def flash_sale(body: FlashIn):
+    if _FLASH_STOCK["qty"] <= 0:
+        raise HTTPException(status_code=409, detail="sold out")
+    _FLASH_STOCK["qty"] -= 1
+    c = _conn()
+    c.execute("INSERT INTO orders(item, amount, status) VALUES(?, 1, 'flash')", (body.buyer,))
+    c.commit()
+    rowid = c.execute("SELECT last_insert_rowid()").fetchone()[0]
+    c.close()
+    return {"id": rowid, "item": body.buyer, "status": "flash"}

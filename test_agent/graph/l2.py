@@ -143,15 +143,16 @@ def build_l2_skills(runner) -> dict[str, Skill]:
                               "source": r["source"], "success_code": 200,
                               "documented_codes": []} for r in rows]
 
+            # A1 组合断言（sqlite 家族 fail-open 探测；契约与并发两轨共用）
+            db_combo = None
+            if config.L2_BLACKBOX_ENABLED and config.DB_COMBO_ENABLED:
+                from ..skills import db_combo as _dbc
+                det = _dbc.probe(ws)
+                if det["db_file"] and det["tables"]:
+                    db_combo = det
             if not config.L2_BLACKBOX_ENABLED:   # E6 L2E1：无黑盒轨（契约/需求用例跳过）
                 contract_code, cases, happy, skipped = "", [], {}, []
             else:
-                db_combo = None
-                if config.DB_COMBO_ENABLED:      # A1 组合断言（sqlite 家族 fail-open 探测）
-                    from ..skills import db_combo
-                    det = db_combo.probe(ws)
-                    if det["db_file"] and det["tables"]:
-                        db_combo = det
                 contract_code, cases, happy, skipped = cg.render_contract_module(
                     endpoints, f"http://127.0.0.1:{args.get('service_port', config.L2_SERVICE_PORT)}",
                     db_combo=db_combo)
@@ -180,7 +181,28 @@ def build_l2_skills(runner) -> dict[str, Skill]:
                         req_code += rc
                         req_cases += rcs
 
-            content = contract_code + "\n" + seq_code + "\n" + req_code
+            # A2 并发编排（旗标默认关）：POST 端点×happy payload 自动发"一致性+无5xx"
+            # 并发格（唯一/上限是显式声明面，自动轨不声明=不会把无约束端点误报成超卖）
+            conc_code, conc_cases = "", []
+            if config.CONCURRENCY_GEN_ENABLED and config.L2_BLACKBOX_ENABLED:
+                from ..skills import concurrency_gen as ccg
+                specs = []
+                for e in endpoints:
+                    if e["method"] != "POST":
+                        continue
+                    tbl = ""
+                    if db_combo:
+                        from ..skills.db_combo import table_for
+                        tbl = table_for(e["path"], set(db_combo["tables"])) or ""
+                    specs.append({"route": f"POST {e['path']}",
+                                  "payload": happy.get(f"POST {e['path']}") or {},
+                                  "kind": "concurrent", "table": tbl})
+                conc_code, conc_cases = ccg.render_concurrency_module(
+                    endpoints,
+                    f"http://127.0.0.1:{args.get('service_port', config.L2_SERVICE_PORT)}",
+                    db_combo=db_combo, specs=specs)
+
+            content = contract_code + "\n" + seq_code + "\n" + req_code + "\n" + conc_code
             fname = "test_api_r1.py"
             (ws / fname).write_text(content, encoding="utf-8")
             cur = conn.execute(
@@ -188,7 +210,7 @@ def build_l2_skills(runner) -> dict[str, Skill]:
                                             content_hash) VALUES (?, ?, 'pytest', 1, ?, '')""",
                 (task_id, args.get("module_id"), content))
             script_id = cur.lastrowid
-            for c in cases + seq_cases + req_cases:
+            for c in cases + seq_cases + req_cases + conc_cases:
                 conn.execute(
                     """INSERT INTO test_cases(script_id, source, name, method, content,
                                               input, steps, expected, expected_basis)
