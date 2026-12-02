@@ -36,6 +36,12 @@ def _req_supports(expected: str, req_text: str) -> bool:
         base = _req_supports_base(expected, req_text)
     if config.BASIS_SCOPE_ENABLED and base and _code_clauses_unanchored(expected, req_text):
         return False    # R6 否决：状态码子句未锚上需求（码不在原文/资源零交集），见下方 R6 段
+    # Q0 族锚定补锚（默认关）：R6/QF 放行后词锚/数字锚仍不中的 4xx 族预期——泛需求
+    # 明示错误处理类别即族级有据（2998 回放实锤：只接否决层不翻 all_unfounded，
+    # is_unfounded 是 AND 链，可溯层必须同补）
+    if config.EXPECT_ANCHOR_ENABLED and not base and _family_anchored(expected or "",
+                                                                      req_text or ""):
+        return True
     return base
 
 
@@ -259,9 +265,29 @@ def _cross_resource(cl: str, req_text: str, codes: list) -> bool:
     return False
 
 
+# ---- Q0 预期族锚定（MTA_EXPECT_ANCHOR，默认关；docs/任务卡-Q0-go场景预期锚定-20261202.md）----
+# 证据：R1b go 格 3/3 全争议（tid 2998/3004/3010）——泛需求明示"非法输入与错误处理"，
+# "空 title 应 400"类错误处理族预期因码不在泛需求原文被 R6 判无据 → 真检出降争议区。
+# 族锚定=需求短语族→预期族的确定性映射（零 LLM）：泛需求含错误处理类别短语 + 子句
+# 引用 4xx 码 → 族级有据。2xx 正路族不启用（惯例正路断言误报回潮通道，任务卡 §3）。
+_ANCHOR_ERROR_FAMILY_RE = re.compile(
+    r"非法输入|错误处理|异常输入|无效输入|异常情况|错误场景|非法取值|异常与错误"
+    r"|异常输入与错误|错误与异常|异常路径")
+_ANCHOR_4XX_RE = re.compile(r"(?<![\d.])4\d{2}(?![\d.])")
+
+
+def _family_anchored(cl: str, req_text: str) -> bool:
+    """族锚定：需求明示错误处理类别（短语族）且子句引用 4xx 码 → True。"""
+    if not _ANCHOR_ERROR_FAMILY_RE.search(req_text or ""):
+        return False
+    return bool(_ANCHOR_4XX_RE.search(cl or ""))
+
+
 def _code_clauses_unanchored(expected: str, req_text: str) -> bool:
     """True = 存在引用状态码的结论子句且未锚上需求（码不在原文，或跨资源蹭码）。
-    没有引用状态码的结论子句 → False（本判定不生效，其余口径不变）。"""
+    没有引用状态码的结论子句 → False（本判定不生效，其余口径不变）。
+    Q0 族锚定（MTA_EXPECT_ANCHOR 默认关）：泛需求明示错误处理短语族 → 4xx 族码的
+    子句视为族级已锚上，跳过"码不在原文"未锚判定（跨资源判定不豁免）。"""
     exp = expected or ""
     req_text = req_text or ""
     code_clauses = [c for c in _clauses(exp)
@@ -270,6 +296,8 @@ def _code_clauses_unanchored(expected: str, req_text: str) -> bool:
     if not code_clauses:
         return False
     for cl in code_clauses:
+        if config.EXPECT_ANCHOR_ENABLED and _family_anchored(cl, req_text):
+            continue
         codes = re.findall(r"\d{3}", cl)
         if not any(re.search(rf"(?<![\d.]){n}(?![\d.])", req_text) for n in codes):
             return True                    # 码完全不在需求原文（含糊需求实锤形态）
