@@ -62,10 +62,69 @@ def extract_idem_candidates(ws: str | Path, max_cases: int = 3) -> list[dict]:
 
 
 def render_idem_script(cases: list[dict], base_url: str, evid_dir: str,
-                       junit_path: str) -> str:
-    """渲染容器内执行的 pytest+playwright 幂等脚本（与 ui_assert 同构；junit 权威）。"""
+                       junit_path: str, variant: str = "v1",
+                       db_info: dict | None = None) -> str:
+    """渲染容器内执行的 pytest+playwright 幂等脚本（与 ui_assert 同构；junit 权威）。
+
+    v1（默认）：单击/双击/三连击 + 状态不变量，逐字节保留。
+    v2（B3，旗标 MTA_UI_IDEM_B3）：①dblclick vs 两次独立 click 对照（有的实现只防
+    一形态）②连点 N 次（click_count=5）③db_info（服务型+sqlite 家族）时串后端
+    核对——点击后端记录应只 +1 条（A1 db_combo 探测复用）；静态页 file:// 如实不注入。"""
     b64 = base64.b64encode(json.dumps(cases, ensure_ascii=False).encode("utf-8")).decode()
-    return f'''# UI 交互幂等（ui_idempotency 渲染；oracle=状态不变量，不依赖 LLM 判定）
+    v2 = variant == "v2"
+    serve_db = bool(v2 and db_info and db_info.get("db_file") and db_info.get("table")
+                    and not base_url.startswith("file://"))
+    db_helper = ""
+    if serve_db:
+        db_helper = f'''
+
+import sqlite3 as _sqlite3
+_DB_CONN = _sqlite3.connect({json.dumps(db_info["db_file"])}, timeout=5)
+
+
+def _db_count():
+    return _DB_CONN.execute("SELECT COUNT(*) FROM {db_info['table']}").fetchone()[0]
+'''
+    two_sep_block = ""
+    if v2:
+        two_sep_block = '''    elif kind == "two_separate":
+        el.click()
+        page.wait_for_timeout(80)
+        el.click()
+    else:
+        el.click(click_count=5)
+'''
+    else:
+        two_sep_block = '''    else:
+        el.click(click_count=3)
+'''
+    extra_assert = ""
+    if v2:
+        extra_assert = '''    _click(page, case, "two_separate")
+    after3b = _count(page, case)
+    ctx.close()
+    assert after2 == after1, (
+        f"双击后计数变化：{after1} → {after2}（重复提交缺陷，oracle=状态不变量）")
+    assert after3 == after1, (
+        f"五连击后计数变化：{after1} → {after3}（重复提交缺陷，oracle=状态不变量）")
+    assert after3b == after1, (
+        f"两次独立单击后计数变化：{after1} → {after3b}"
+        "（重复提交缺陷：只防 dblclick 不防快速两次 click，oracle=状态不变量）")
+'''
+    else:
+        extra_assert = '''    ctx.close()
+    assert after2 == after1, (
+        f"双击后计数变化：{after1} → {after2}（重复提交缺陷，oracle=状态不变量）")
+    assert after3 == after1, (
+        f"三连击后计数变化：{after1} → {after3}（重复提交缺陷，oracle=状态不变量）")
+'''
+    db_pre = ""
+    if serve_db:
+        db_pre = '''    _c0 = _db_count()      # B3×A1 组合：点击前基线（前端计数可骗，落库行数是真幂等证据）
+'''
+        extra_assert = extra_assert.replace("    ctx.close()", 
+            "    assert _db_count() == _c0 + 1   # db 组合断言[后端只 +1 条]\n    ctx.close()")
+    return f'''# UI 交互幂等（ui_idempotency 渲染 variant={variant}；oracle=状态不变量，不依赖 LLM 判定）
 import base64, json, os, time
 import pytest
 from playwright.sync_api import sync_playwright
@@ -73,7 +132,7 @@ from playwright.sync_api import sync_playwright
 BASE_URL = {json.dumps(base_url, ensure_ascii=False)}
 EVID = {json.dumps(evid_dir, ensure_ascii=False)}
 CASES = json.loads(base64.b64decode("{b64}").decode("utf-8"))
-
+{db_helper}
 
 def _count(page, case):
     if not case.get("count_selector"):
@@ -93,9 +152,7 @@ def _click(page, case, kind):
         el.click()
     elif kind == "double":
         el.dblclick()
-    else:
-        el.click(click_count=3)
-    page.wait_for_timeout(120)      # 等 DOM 稳定（静态页无网络等待）
+{two_sep_block}    page.wait_for_timeout(120)      # 等 DOM 稳定（静态页无网络等待）
 
 
 @pytest.fixture(scope="module")
@@ -113,7 +170,7 @@ def test_interaction_idempotent(pw, case):
     page.goto(f"{{BASE_URL}}/{{case['page']}}")
     page.wait_for_timeout(150)
     base = _count(page, case)
-    _click(page, case, "single")
+{db_pre}    _click(page, case, "single")
     after1 = _count(page, case)
     # 首次交互合法基线：状态应发生变化（提交生效）；若首击都无效，如实标记
     if after1 == base:
@@ -122,14 +179,9 @@ def test_interaction_idempotent(pw, case):
     # —— 状态不变量：重复触发不得再改变计数（变了=重复提交缺陷） ——
     _click(page, case, "double")
     after2 = _count(page, case)
-    _click(page, case, "triple")
+    _click(page, case, "triple" if not {repr(v2)} else "five")
     after3 = _count(page, case)
-    ctx.close()
-    assert after2 == after1, (
-        f"双击后计数变化：{{after1}} → {{after2}}（重复提交缺陷，oracle=状态不变量）")
-    assert after3 == after1, (
-        f"三连击后计数变化：{{after1}} → {{after3}}（重复提交缺陷，oracle=状态不变量）")
-'''
+{extra_assert}'''
 
 
 def run_idempotency(api_key: str, args: dict, task_id: int, runner) -> str:
@@ -146,7 +198,13 @@ def run_idempotency(api_key: str, args: dict, task_id: int, runner) -> str:
                            "reason": "未发现可提取的交互幂等候选（无带 id 的可点击元素）"},
                           ensure_ascii=False)
     # 静态页 file:// 直接打开（容器内 /work 挂载）；有服务型页面留任务卡 3
-    script = render_idem_script(cases, "file:///work", "/tmp/idem_evid", "/tmp/idem_junit.xml")
+    # B3（旗标默认关）：v2=dblclick vs 两次独立 click 对照+连点 5 次；db_info 只吃
+    # args 显式传入（页面按钮→后端表无确定性映射，猜表名=误报，fail-open 不猜）
+    from .. import config
+    variant = "v2" if config.UI_IDEM_B3_ENABLED else "v1"
+    script = render_idem_script(cases, "file:///work", "/tmp/idem_evid",
+                                "/tmp/idem_junit.xml", variant=variant,
+                                db_info=args.get("db_info"))
     container = runner.ensure_container("mta-test:playwright", f"mta-ui-{task_id}", fresh=True)
     runner.copy_dir_into(container, ws)
     script_name = "test_idem_r1.py"
