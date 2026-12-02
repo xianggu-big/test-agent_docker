@@ -94,8 +94,9 @@ def render_concurrency_module(endpoints: list[dict], base_url: str,
                      ")   # 并发编排[上限]"]
         lines += body
         lines.append("")
-        cases.append({"name": fname, "route": sp["route"], "kind": kind,
-                      "n": N_CONCURRENT, "expected": sp.get("expected", "并发编排"),
+        cases.append({"name": fname, "method": "并发编排", "route": sp["route"],
+                      "kind": kind, "n": N_CONCURRENT,
+                      "expected": sp.get("expected", "并发编排"),
                       "expected_basis": "源码推导",
                       "input": payload})
     return "\n".join(lines) + "\n", cases

@@ -6,7 +6,7 @@ oracle 语义（不依赖 LLM 判定）：对目标交互元素，**首次交互
 
 统一结果 schema（期 A 纪律④）：容器内渲染 pytest+playwright 脚本执行，junitxml
 为权威判定，结果经 merge 转 pytest 风格文本（evaluate/attribution 直接吃），
-逐用例行 origin=ai 落 test_case_results——与 ui_assert 同构，不各写一套解析。
+逐用例行 origin=generated 落 test_case_results（2026-12-03 修：表 CHECK 只许 generated/repo，旧值 ai 落库即炸 IntegrityError——3042 实锤）——与 ui_assert 同构，不各写一套解析。
 
 案例来源（期 A 最小闭环，确定性优先）：extract_idem_candidates 直接解析 HTML——
 button/input[type=submit]/onclick 链接 + 邻近列表容器（table/ul/ol）——零 LLM
@@ -239,16 +239,16 @@ def run_idempotency(api_key: str, args: dict, task_id: int, runner) -> str:
                 msg = (tc.find("failure").text or "")[:200]
                 fail_lines.append(f"FAILED {nodeid} - {msg}")
                 rows.append({"nodeid": nodeid, "name": name, "status": "failed",
-                             "duration_ms": None, "message": msg, "origin": "ai"})
+                             "duration_ms": None, "message": msg, "origin": "generated"})
             elif tc.find("error") is not None:
                 msg = (tc.find("error").text or "")[:200]
                 fail_lines.append(f"ERROR {nodeid} - {msg}")
                 rows.append({"nodeid": nodeid, "name": name, "status": "error",
-                             "duration_ms": None, "message": msg, "origin": "ai"})
+                             "duration_ms": None, "message": msg, "origin": "generated"})
             else:
                 ok_lines.append(f"PASSED {nodeid}")
                 rows.append({"nodeid": nodeid, "name": name, "status": "passed",
-                             "duration_ms": None, "message": "", "origin": "ai"})
+                             "duration_ms": None, "message": "", "origin": "generated"})
     except ET.ParseError:
         return json.dumps({"generated": len(cases), "executed": 0,
                            "reason": "junit 不可解析（执行环境异常，诚实留痕）",

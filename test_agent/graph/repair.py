@@ -128,6 +128,15 @@ def classify_failure(exit_code: int, stdout: str, stderr: str) -> str:
                  r"|no Go files in"
                  r"|getsockopt: connection refused", text, re.I):
         return "env"
+    # php 生成脚本 TypeError 帧归属提前于 curl0 启发式（3044 实锤：PHPUnit 正常断言
+    # 失败消息 "asserting that 0 is identical to 2" 与 1149/1160 连接失败信号同形，
+    # 混合文本被截胡成 env→repair_env 空转，永远轮不到 TypeError 分支）。
+    # 生成物帧是无歧义用例侧证据，优先级应高于按行内容猜环境。
+    pm_early = re.search(
+        r"\b(?:TypeError|ReferenceError)\b[^\n]*?"
+        r"\b((?:\S*/)?(?:TestGen\w+|test_?imported\w*)\.php):\d+", text)
+    if pm_early:
+        return "case_defect"
     # php curl code=0（1149/1160 实锤）同样先行于堆栈归因
     if re.search(r"asserting that 0 is identical to \d+", text, re.I):
         return "env"

@@ -148,9 +148,9 @@ DEEPSEEK_MODEL = "deepseek-chat"
 DOCSTRING_GROUNDING_ENABLED = False  # C源：目标函数 docstring 注入生成提示词（预期冲突时以 docstring 为准）
 USAGE_EXAMPLES_ENABLED = False       # A源：仓库自带测试的调用形态注入（断言已剥离——只锚定 API 用法层，
                                      # 不锚定预期输出值；防迁就切分线，全过率上升=迁就发生应回滚）
-# PITFALL_KB_ENABLED 旧位（B源：语言×类型陷阱清单注入错误推测法；发现二前车之鉴：很可能
-# 无效，负结果如实写）——【A3 转正 2026-12-02】真值已改 env 旗标声明于 _flag 区（下方
-# MTA_PITFALL_KB，默认开）：三源区块在 _flag 定义之前，旗标只能后置声明。
+# PITFALL_KB_ENABLED 旧位（B源：语言×类型陷阱清单注入错误推测法；发现二前车之鉴：X9 消融
+# 0.44 vs 0.56 诚实负结果）——真值已改 env 旗标声明于 _flag 区（下方 MTA_PITFALL_KB，
+# 2026-12-03 用户拍板改回默认关）：三源区块在 _flag 定义之前，旗标只能后置声明。
 
 # —— E10 Arm 1：动态陷阱库 v2 注入（2026-11-16；默认关=提示词逐字节不变） ——
 TRAPKB_V2_ENABLED = False            # 开=build_user_prompt 尾部追加历史失败聚类段
@@ -286,9 +286,9 @@ CONVENTION_EXEMPT_ENABLED = _flag("MTA_CONVENTION_EXEMPT", True)   # 件②（20
 BASIS_SCOPE_ENABLED = _flag("MTA_BASIS_SCOPE", True)   # R6 数字锚加端点限定：引用状态码的期望子句，码不在需求原文或资源与码所在需求行无交集 → 判不可溯（不看依据标签，根治在 oracle）。（2026-12-02 验收 PASS 后用户拍板翻默认开）
 EXPECT_ANCHOR_ENABLED = _flag("MTA_EXPECT_ANCHOR", False)  # Q0 预期族锚定（2026-12-02）：泛需求明示"非法输入/错误处理"短语族 → 子句引用 4xx 码视为族级已锚上（R6 码级/资源级判定之后的语义补层；跨资源否决不豁免）。默认关=验收批（go×5+corpus-001×5）PASS 后翻默认开待拍板
 DB_COMBO_ENABLED = _flag("MTA_DB_COMBO", False)        # A1 契约+db_assert 组合断言（总包 v3 2026-12-02）：sqlite 家族写操作用例自动注入"请求后查库"断言（落库/不落库；表名与 DB 路径源码静态提取，提取失败不注入=fail-open）。默认关=Q6 靶场验收批 PASS 后待拍板
-# A3 陷阱库转正（总包 v3 2026-12-02）：上方 PITFALL_KB_ENABLED 旧位留给 import 顺序——
+# A3 陷阱库（2026-12-03 用户拍板改回默认关）：上方 PITFALL_KB_ENABLED 旧位留给 import 顺序——
 # 三源区块在 _flag 定义之前，旗标只能在此声明后回填
-PITFALL_KB_ENABLED = _flag("MTA_PITFALL_KB", True)     # B源 web 组从 X9 实验变量转常规骨架，默认开（消融已证 coupon 误报主因是假设单形态，陷阱条目不背误报锅；hint 已按新口径复核为黑盒可判定形态；env =0 可关回消融态）
+PITFALL_KB_ENABLED = _flag("MTA_PITFALL_KB", False)    # B源静态陷阱库，默认关（X9 消融 0.44 vs 默认 0.56 诚实负结果，2026-12-03 用户拍板从 516d8b2 改回默认关；保留 env=1 供实验/消融按需开，web 组黑盒可判定 hint 改写保留）
 UI_IDEM_B3_ENABLED = _flag("MTA_UI_IDEM_B3", False)    # B3 幂等路线增强（总包 v3 2026-12-02）：dblclick vs 两次独立 click 对照 + 连点 N 次 + 服务型页面串 db 后端核对（sqlite 家族复用 A1 db_combo 探测；静态页 file:// 如实不注入）。默认关=Q10 靶场验收批后待拍板
 CONCURRENCY_GEN_ENABLED = _flag("MTA_CONCURRENCY_GEN", False)  # A2 并发编排用例生成（总包 v3 2026-12-02）：ThreadPoolExecutor 同 payload N=8 并发，oracle=无5xx（普适）+一致性（2xx数==db新增行数）+唯一/上限（调用方显式声明不猜库存字段）。默认关=Q6 靶场验收批后待拍板
 FORM_ROUTES_ENABLED = _flag("MTA_FORM_ROUTES", False)     # B1 表单交互路线（总包 v3 2026-12-02）：HTML 静态提取 required/maxlength/pattern/type 约束→等价类校验场景模板（零 LLM），断言双通道=原生 validationMessage 或页面提示变化。默认关=Q10 靶场验收批后待拍板
@@ -354,7 +354,7 @@ UNDERSTAND_ENABLED = _flag("MTA_UNDERSTAND", False)
 GEN_MAX_CASES = int(os.environ.get("MTA_GEN_MAX_CASES", "10") or 10)
 
 # —— 四级双轨 P1（L2 集成层，docs/四级双轨测试框架研究规划.md §3.2/§3.5/§11） ——
-LEVELS_ENABLED = False       # D9 串行任务接力总开关：True=API 下发在 L1 后自动接力 L2 leg
+LEVELS_ENABLED = _flag("MTA_LEVELS", False)  # D9 串行任务接力总开关：True=API 下发在 L1 后自动接力 L2 leg（2026-12-03 补 env 开关供 A1/A2 冒烟：原硬编码 False 行为逐字节不变）
 
 # —— E6 集成层消融三开关（S0，2026-10-31；默认 True=全轨，消融格 L2E1/L2E2/L2E3 逐个关） ——
 L2_BLACKBOX_ENABLED = True   # 黑盒轨：契约确定性用例+需求断言用例（False=只留白盒/顺序场景）
