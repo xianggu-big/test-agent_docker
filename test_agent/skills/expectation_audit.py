@@ -188,19 +188,73 @@ def is_unfounded(basis: str, expected: str, req_text: str) -> bool:
 _SCOPE_CODE_CTX_RE = re.compile(r"status|状态|[Hh]ttp|HTTP|返回|码")
 _SCOPE_LINE_SPLIT_RE = re.compile(r"[。；;！!？?\n\r]")
 _SCOPE_PATH_RE = re.compile(r"/([A-Za-z_]\w*)")
+# QF 中文资源词维度（2026-12-02，tid 3007 实锤：断言"订单读回应 200"蹭"查询优惠券
+# 返回 200"行的锚——子句用中文资源词无路径，落裸子句保护白蹭）。口径：
+# ①子句与码行都有中文语块、且所有 ≥2 字公共子串都是通用判定语 → 资源互斥（跨资源）；
+# ②子句纯状态词/序数词（过滤后无语块）→ 裸子句保护不变（D2 判例不回退）。
+# fail-safe 方向：通用表漏词 → 少拦（维持现状），不会把同资源真锚误判成跨资源。
+_SCOPE_CN_RUN_RE = re.compile(r"[\u4e00-\u9fff]{2,}")
+# 整块纯通用判定语/序数词（等于才丢）：这类块不是资源指代
+_SCOPE_CN_GENERIC_RUNS = frozenset({
+    "状态码", "返回", "存在", "不存在", "成功", "失败", "校验", "校验失败", "字段",
+    "完整", "实现", "实际", "契约", "违背", "暴露", "抛出", "异常", "错误", "合法",
+    "非法", "输入", "输出", "请求", "响应", "响应体", "接口", "功能", "行为", "场景",
+    "结果", "数据", "信息", "内容", "参数", "对应", "相同", "不同", "一致", "保持",
+    "第一次", "第二次", "第三次", "再次", "然后", "最后", "首先", "其次", "重复",
+    "同一"})
+# 公共子串命中即无效的通用判定语（只收中性判定语；动作词如 查询/创建/下单 是资源域
+# 指代不收——"下单返回 400"锚"重复下单→400"行是合法同域锚，3007 批判例实锤）
+_SCOPE_CN_GENERIC_SUBS = frozenset({
+    "返回", "存在", "不存在", "成功", "失败", "校验", "状态", "字段", "完整",
+    "实现", "实际", "契约", "违背", "暴露", "异常", "错误", "请求", "响应",
+    "结果", "对应", "相同", "一致", "保持", "行为"})
+
+
+def _cn_resource_runs(text: str) -> list[str]:
+    """中文语块提取（≥2 字），整块为纯通用判定语/序数词的丢弃（非资源指代）。"""
+    return [r for r in _SCOPE_CN_RUN_RE.findall(text or "")
+            if r not in _SCOPE_CN_GENERIC_RUNS]
+
+
+def _cn_cross(cl_runs: list[str], line_runs: list[str]) -> bool:
+    """中文资源互斥：两方语块均非空，且所有 ≥2 字公共子串都是通用判定语 → 互斥。
+    任一有效公共子串（如"优惠券""下单"）= 同资源词汇交集 → 不互斥。"""
+    if not cl_runs or not line_runs:
+        return False
+    for a in cl_runs:
+        for b in line_runs:
+            for i in range(len(a) - 1):
+                for j in range(len(b) - 1):
+                    k = 0
+                    while (i + k < len(a) and j + k < len(b)
+                           and a[i + k] == b[j + k]):
+                        k += 1
+                    if k >= 2 and a[i:i + k] not in _SCOPE_CN_GENERIC_SUBS:
+                        return False
+    return True
 
 
 def _cross_resource(cl: str, req_text: str, codes: list) -> bool:
-    """跨资源蹭码：子句带路径资源（/orders），码所在需求行带不同路径资源（/coupons）
-    → 互斥即真。子句无路径资源（裸状态码子句"返回 400"）→ 不判跨资源（False）。"""
+    """跨资源蹭码：①子句带路径资源（/orders），码所在需求行带不同路径资源（/coupons）
+    → 互斥即真；②子句带中文资源词（"订单"），码所在行资源词与之互斥（所有 ≥2 字
+    公共子串均为通用判定语）→ 互斥即真（QF 2026-12-02）。子句无路径且无中文资源块
+    （裸状态码子句"返回 400"）→ 不判跨资源（False，D2 判例保护不回退）。"""
     cl_paths = set(_SCOPE_PATH_RE.findall(cl))
-    if not cl_paths:
+    cl_runs = _cn_resource_runs(cl)
+    if not cl_paths and not cl_runs:
         return False
     for line in _SCOPE_LINE_SPLIT_RE.split(req_text or ""):
         if not any(re.search(rf"(?<![\d.]){n}(?![\d.])", line) for n in codes):
             continue
         line_paths = set(_SCOPE_PATH_RE.findall(line))
-        if line_paths and not (cl_paths & line_paths):
+        if line_paths and cl_paths:
+            if not (cl_paths & line_paths):
+                return True
+            continue    # 路径同资源=强同资源证据 → 该行不再判中文维度（保守优先）
+        # 行级状态语境守卫（stage2 回归类实锤 2026-12-02）：行内数字是算术过程数
+        # （"amount*percent/100 向下取整"）而非契约码时，不构成"码所在锚行"——
+        # 中文互斥不判该行（3007 主判例锚行"存在返回 200"有"返回"语境不受影响）
+        if _SCOPE_CODE_CTX_RE.search(line) and _cn_cross(cl_runs, _cn_resource_runs(line)):
             return True
     return False
 
