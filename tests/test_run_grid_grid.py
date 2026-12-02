@@ -41,10 +41,12 @@ def test_three_source_ablation_cells_wired():
     XC=C docstring（df8d573 先行）/XA=A repo 调用形态/X9=B 陷阱库，三格默认全关。"""
     assert GRID["XC"] == {"DOCSTRING_GROUNDING_ENABLED": True}
     assert GRID["XA"] == {"USAGE_EXAMPLES_ENABLED": True}
-    assert GRID["X9"] == {"PITFALL_KB_ENABLED": True}
+    # 【A3 转正 2026-12-02】X9 陷阱库默认已开（MTA_PITFALL_KB）——X9 格语义反转为
+    # "env 关回去跑"的消融对照格（格值必须与默认不同=非空格子）
+    assert GRID["X9"] == {"PITFALL_KB_ENABLED": False}
     assert config.DOCSTRING_GROUNDING_ENABLED is False
     assert config.USAGE_EXAMPLES_ENABLED is False
-    assert config.PITFALL_KB_ENABLED is False
+    assert config.PITFALL_KB_ENABLED is True
 
 
 def _mem_conn():

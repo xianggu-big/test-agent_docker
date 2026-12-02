@@ -44,8 +44,9 @@ GRID = {
     "X-SEED": {"SEED_BOOTSTRAP_ENABLED": True},   # 种子自举：先验证1条最简种子作结构锚点再批量（docs/种子自举模板设计）
     "XA": {"USAGE_EXAMPLES_ENABLED": True},     # A源：repo 调用形态锚点（剥断言防迁就；判据=①类失败中
                                                 # "调用形态错误"子类消失 + 监督指标全过率不得上升）
-    "X9": {"PITFALL_KB_ENABLED": True},         # B源：语言×类型陷阱库（错误推测法扩展；判据=检出率+
-                                                # 陷阱用例占比+expected_basis 分布；负结果如实写）
+    "X9": {"PITFALL_KB_ENABLED": False},        # B源陷阱库消融对照格（【A3 转正 2026-12-02】
+                                                # 陷阱库已翻默认开 MTA_PITFALL_KB——本格语义反转为
+                                                # "env 关回去跑"的对照；判据=检出率不降）
     # —— 测试广度增强（.autonomous-loop/e9e10_daily/task_card_breadth_5q.md，2026-11-06）——
     "X-BREADTH": {"BREADTH_SAMPLING_ENABLED": True},  # plan 源码清单注入+「15+5 函数域分散」降采样
                                                       # （判据=条件覆盖函数域数上升+检出不降；负结果如实写）
