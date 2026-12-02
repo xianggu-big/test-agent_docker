@@ -64,7 +64,7 @@ def api(method: str, path: str, token: str, body: dict | None = None) -> dict:
 
 def login(user: str, pwd: str) -> str:
     r = api("POST", "/api/login", "", {"username": user, "password": pwd})
-    return r["access_token"]
+    return r["token"]
 
 
 def req_of(baseline: int) -> str:
