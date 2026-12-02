@@ -19,7 +19,7 @@
 - 阶段 0 终读数｜50 格 ¥1.52：唯一余量项目 corpus-001 B−A=−5pp（CI 含 0）；coupon 误报 0/5→3/5；留出根因两臂各只 1 格踩中（2026-11-27）→ phase0_judgment_5.json
 - 阶段 2 令 A 读数｜闸 1 阈值 None 恒判难；闸 2 候选 覆盖率>0.985∧首轮用例>26.5→难 acc 0.98 仅方向性（难格全为 corpus-001、同批选阈）；A2 双向转移 0/0、defect lane 355→355；A3 需求明示 13%→65%（2026-11-30）→ docs/阶段2-D0-难度信号回测-20261130.md
 - DeepSeek 余额｜¥4.95（2026-12-03 凌晨实测，总包 v3 首夜批后）；批量停车线=min(线额, 实测余额−¥1)
-- 总包 v3 首夜｜13 项零 API 全落+2 验收批 FAIL 如实（QP 42e7769/QF bd6de8b/Q0 bc0a3d7/A1 859c7c9/A3 516d8b2/B3 ff4443d/A2 d9fd0b4/A4 94ba6e1/B1 8e21c56/B2 2af7ecb/C1 1d06d94/C2 0bcb988/C3 923331f）；QF 主判据误报 0/5 达成防误伤 3/5 FAIL；Q0 伪缺陷 1 例=族锚定误报实证→默认关；Q6/Q10/Q14 待拍板（检出随机性→判据设计）→ docs/总包v3-完工记录-QPQF-20261202.md；docs/总包v3-完工记录-Q0与包A代码件-20261203.md
+- 总包 v3 首夜｜13 项零 API 全落+2 验收批 FAIL 如实（commit 42e7769~94dd72d 共 25）；**最终全量 1792 绿 1 skip**（基线 1714+新增 78 单测）；QF 主判据误报 0/5 达成防误伤 3/5 FAIL；Q0 伪缺陷 1 例=族锚定误报实证→默认关；Q6/Q10/Q14 待拍板（检出随机性→判据设计）→ docs/总包v3-完工记录-QPQF-20261202.md；docs/总包v3-完工记录-Q0与包A代码件-20261203.md
 - 生产库｜约 2302 任务/39 表（2026-11-25）→ docs/学院达标-执行台账.md
 
 ### 路径
@@ -70,7 +70,7 @@
 
 ## 当前状态
 - **✅ 总包v3 首夜收官（2026-12-03 凌晨）**：用户令"绝对执行+不能停"——13 项零 API 全落（QP php 帧归属/QF 中文资源词/Q0 族锚定/A1 db组合/A3 陷阱转正/B3 幂等/A2 并发/A4 Go 对码/B1 表单/B2 网络/C1 存储/C2 泄漏/C3 安全规则，13 commit 49 单测）+2 验收批如实；**QF 主判据误报 0/5 达成**（对照 R1b 残余 1/3）、防误伤 3/5<4 FAIL（归因=判定面无关的生成随机性）；**Q0 验收 FAIL→旗标维持默认关**（真机 3038 伪缺陷 1 例=族锚定误报风险实证，回放层翻转 vs 真机层 FAIL 两版并报）；Q6/Q10/Q14 未点火待拍板（corpus-001 检出随机性→判据设计=用户拍板面）。 @docs/总包v3-完工记录-QPQF-20261202.md；docs/总包v3-完工记录-Q0与包A代码件-20261203.md
-  ;#新旗标 8（EXPECT_ANCHOR 关/PITFALL_KB 开/DB_COMBO 关/UI_IDEM_B3 关/CONCURRENCY_GEN 关/FORM_ROUTES 关/NETWORK_ROUTES 关/STORAGE_AUDIT 关/LISTENER_LEAK 关/NAVIGATION_ROUTES 关）；靶场 2 新（db-combo-api/ui-spa-nav）；费 ≈¥0.57（QF 0.38+Q0 0.29−0.17 健康格复用）；余额 4.95；事故 2 起=热加载撕裂（服务运行期 commit+函数内 import 动态加载=版本撕裂；流程规则新增：commit 行为代码后必须重启服务）+pip 超时（镜像预热解决）；docker404×4 平反未做（停车线触线）；@data/reports/r2_accept/qf_judgment.md；@data/reports/r2_accept/q0_judgment.md
+  ;#新旗标 8（EXPECT_ANCHOR 关/PITFALL_KB 开/DB_COMBO 关/UI_IDEM_B3 关/CONCURRENCY_GEN 关/FORM_ROUTES 关/NETWORK_ROUTES 关/STORAGE_AUDIT 关/LISTENER_LEAK 关/NAVIGATION_ROUTES 关）；靶场 2 新（db-combo-api/ui-spa-nav）；费 ≈¥0.57（QF 0.38+Q0 0.29−0.17 健康格复用）；余额 4.53（12-03 00:4x 实测）；事故 2 起=热加载撕裂（服务运行期 commit+函数内 import 动态加载=版本撕裂；流程规则新增：commit 行为代码后必须重启服务）+pip 超时（镜像预热解决）；docker404×4 平反未做（停车线触线）；@data/reports/r2_accept/qf_judgment.md；@data/reports/r2_accept/q0_judgment.md
 - **✅ 总包v3·QP 完成（2026-12-02 深夜，零 API）**：php 归因帧归属分支落地——phpunit 压缩形态 `TypeError: /work/TestGenR1.php:16` 帧指向生成物判 case_defect（此前被 FAILED 分支吞成 product_defect 假缺陷上报）；防反向误诊=被测源帧保持 product_defect。2999 离线回放翻转 product_defect→case_defect、stop→repair_gen；全量 1718 绿。 @docs/任务卡-QP-php归因帧归属-20261202.md
   ;#32 条失败 29 条生成脚本 TypeError；4 单测红转绿；tid 2999 实锤；42e7769
 - **✅ 总包v3·QF 完成（2026-12-02 深夜）**：R6 跨资源判定补中文资源词维度——子句与码行中文语块经通用词过滤后全互斥=跨资源（3007"订单读回200"蹭"查询优惠券"行锚实锤）；裸子句保护/路径维度不回退；行级状态语境守卫（公式数 100 不构成锚行，stage2 回归抓出后修）。3007 回放翻转+同格 8 对照全 422 惯例族=额外收网；复测批 coupon 误报 0/5 ✓+corpus-001 3/5<4 FAIL 如实（无关性归因，交用户复核）。 @docs/总包v3-完工记录-QPQF-20261202.md
