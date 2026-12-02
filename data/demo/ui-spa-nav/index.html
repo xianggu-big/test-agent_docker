@@ -1,0 +1,23 @@
+<!DOCTYPE html>
+<html><head><meta charset="utf-8"><title>SPA 导航靶场（B4）</title></head>
+<body>
+  <nav>
+    <button id="navHome" onclick="location.hash = '#/'">首页</button>
+    <button id="navList" onclick="location.hash = '#/list'">列表</button>
+    <button id="navDetail" onclick="location.hash = '#/detail/42'">详情</button>
+    <button id="navBad" onclick="location.hash = '#/nope'">坏路由</button>
+  </nav>
+  <div id="view"></div>
+  <script>
+    function render() {
+      var h = location.hash || '#/';
+      var v = document.getElementById('view');
+      if (h === '#/') v.innerHTML = '<h2 id="vHome">首页视图</h2>';
+      else if (h === '#/list') v.innerHTML = '<ul id="vList"><li>a</li><li>b</li></ul>';
+      else if (/^#\/detail\/\d+$/.test(h)) v.innerHTML = '<h2 id="vDetail">详情 ' + h.split('/')[2] + '</h2>';
+      else v.innerHTML = '<h2 id="v404">404 未找到</h2>';
+    }
+    window.addEventListener('hashchange', render);
+    render();
+  </script>
+</body></html>
