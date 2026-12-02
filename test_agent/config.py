@@ -148,8 +148,9 @@ DEEPSEEK_MODEL = "deepseek-chat"
 DOCSTRING_GROUNDING_ENABLED = False  # C源：目标函数 docstring 注入生成提示词（预期冲突时以 docstring 为准）
 USAGE_EXAMPLES_ENABLED = False       # A源：仓库自带测试的调用形态注入（断言已剥离——只锚定 API 用法层，
                                      # 不锚定预期输出值；防迁就切分线，全过率上升=迁就发生应回滚）
-PITFALL_KB_ENABLED = False           # B源：语言×类型陷阱清单注入错误推测法（curated 清单=文献空白点；
-                                     # 发现二前车之鉴：很可能无效，负结果如实写，与发现二互证）
+# PITFALL_KB_ENABLED 旧位（B源：语言×类型陷阱清单注入错误推测法；发现二前车之鉴：很可能
+# 无效，负结果如实写）——【A3 转正 2026-12-02】真值已改 env 旗标声明于 _flag 区（下方
+# MTA_PITFALL_KB，默认开）：三源区块在 _flag 定义之前，旗标只能后置声明。
 
 # —— E10 Arm 1：动态陷阱库 v2 注入（2026-11-16；默认关=提示词逐字节不变） ——
 TRAPKB_V2_ENABLED = False            # 开=build_user_prompt 尾部追加历史失败聚类段
@@ -285,6 +286,9 @@ CONVENTION_EXEMPT_ENABLED = _flag("MTA_CONVENTION_EXEMPT", True)   # 件②（20
 BASIS_SCOPE_ENABLED = _flag("MTA_BASIS_SCOPE", True)   # R6 数字锚加端点限定：引用状态码的期望子句，码不在需求原文或资源与码所在需求行无交集 → 判不可溯（不看依据标签，根治在 oracle）。（2026-12-02 验收 PASS 后用户拍板翻默认开）
 EXPECT_ANCHOR_ENABLED = _flag("MTA_EXPECT_ANCHOR", False)  # Q0 预期族锚定（2026-12-02）：泛需求明示"非法输入/错误处理"短语族 → 子句引用 4xx 码视为族级已锚上（R6 码级/资源级判定之后的语义补层；跨资源否决不豁免）。默认关=验收批（go×5+corpus-001×5）PASS 后翻默认开待拍板
 DB_COMBO_ENABLED = _flag("MTA_DB_COMBO", False)        # A1 契约+db_assert 组合断言（总包 v3 2026-12-02）：sqlite 家族写操作用例自动注入"请求后查库"断言（落库/不落库；表名与 DB 路径源码静态提取，提取失败不注入=fail-open）。默认关=Q6 靶场验收批 PASS 后待拍板
+# A3 陷阱库转正（总包 v3 2026-12-02）：上方 PITFALL_KB_ENABLED 旧位留给 import 顺序——
+# 三源区块在 _flag 定义之前，旗标只能在此声明后回填
+PITFALL_KB_ENABLED = _flag("MTA_PITFALL_KB", True)     # B源 web 组从 X9 实验变量转常规骨架，默认开（消融已证 coupon 误报主因是假设单形态，陷阱条目不背误报锅；hint 已按新口径复核为黑盒可判定形态；env =0 可关回消融态）
 # —— 阶段 3·件③ 工具乙档最小可运行版（2026-12-01 设计方案-阶段3 §4；默认关=能力菜单零新增） ——
 # 工作区内白名单工具：catalog.json 条目 kind=local-script、status∈(verified,active)、语言/applies
 # 匹配、任务内未禁用且已启用数<TOOL_B_MAX_PER_TASK 才入菜单（Capability id=tool_<id>，R0 observe）。
