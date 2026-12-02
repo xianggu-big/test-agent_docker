@@ -190,10 +190,14 @@ def _request_expr(ep: dict, url_expr: str, indent: str = "    ") -> str:
     return f"{indent}r = requests.{method}({url_expr}, timeout=10)\n"
 
 
-def render_contract_module(endpoints: list[dict], base_url: str
+def render_contract_module(endpoints: list[dict], base_url: str,
+                           db_combo: dict | None = None
                            ) -> tuple[str, list[dict], dict, list[str]]:
     """渲染契约用例 pytest 模块（不含路径参数端点——那由顺序场景轨负责）。
-    返回 (代码全文, 用例记录[六要素], happy_payloads{route: payload}, 跳过路由列表)。"""
+    返回 (代码全文, 用例记录[六要素], happy_payloads{route: payload}, 跳过路由列表)。
+    db_combo（A1，默认 None=逐字节不变）：{"db_file":..., "tables": set}——写操作
+    用例（POST/PUT/PATCH happy/negative）注入 db 组合断言（落库/不落库）；
+    表名匹配不上的端点不注入（fail-open）。"""
     lines = ['"""AI 契约黑盒用例（L2 集成层 · 契约断言级）"""',
              "import jsonschema", "import requests", "",
              f'BASE = "{base_url}"', ""]
@@ -201,6 +205,24 @@ def render_contract_module(endpoints: list[dict], base_url: str
                     for e in endpoints if e.get("response_schema")}
     if resp_schemas:
         lines += ["_RESP_SCHEMAS = " + json.dumps(resp_schemas, ensure_ascii=False, default=str), ""]
+    # A1 db 组合断言注入计划（旗标关/db_combo=None/表名匹配不上 → 空计划零变化）：
+    # route_key → (table, ident)。helper 在头部渲染一次，写操作用例查计划注入断言。
+    combo_plan: dict[str, tuple[str, str]] = {}
+    if db_combo and db_combo.get("db_file") and db_combo.get("tables"):
+        from .db_combo import helper_lines, table_for
+        ident_seen: set[str] = set()
+        for e in endpoints:
+            if e["method"] not in ("POST", "PUT", "PATCH"):
+                continue
+            t = table_for(e["path"], set(db_combo["tables"]))
+            if not t:
+                continue
+            ident = _py_ident(t)
+            combo_plan[f"{e['method']} {e['path']}"] = (t, ident)
+        if combo_plan:
+            pairs = sorted({v for v in combo_plan.values()})
+            lines += helper_lines(db_combo["db_file"], [p[0] for p in pairs],
+                                  [p[1] for p in pairs])
     cases: list[dict] = []
     happy: dict = {}
     skipped: list[str] = []
@@ -213,10 +235,15 @@ def render_contract_module(endpoints: list[dict], base_url: str
 
     def _emit(ep: dict, url_expr: str, case_payload, fname_base: str, kind: str,
               method_label: str, expect_line: str, record_extra: dict) -> None:
-        """统一用例发射器：外键前置数据 → payload 组装（fk 变量化）→ 请求 → 断言。"""
+        """统一用例发射器：外键前置数据 → payload 组装（fk 变量化）→ 请求 → 断言。
+        A1：写操作用例查注入计划，请求前记 count、契约断言后追加 db 组合断言。"""
         setup_lines, assign = _fk_setup(ep, case_payload, endpoints, happy, used_vars)
         fname = _sanitize_name(fname_base, len(cases), used_names)
         body = f"def {fname}():\n" + "".join(setup_lines)
+        plan = combo_plan.get(f"{ep['method']} {ep['path']}") if kind in ("happy", "negative") else None
+        if plan:
+            from .db_combo import combo_expect_lines
+            body += combo_expect_lines(plan[0], "pre", plan[1])
         if case_payload is not None:
             lit = {k: v for k, v in case_payload.items() if k not in assign}
             body += f"    payload = {_payload_literal(lit)}\n"
@@ -228,6 +255,9 @@ def render_contract_module(endpoints: list[dict], base_url: str
             body += "    payload = {}\n"
         body += _request_expr(ep, url_expr)
         body += expect_line
+        if plan:
+            from .db_combo import combo_expect_lines
+            body += combo_expect_lines(plan[0], kind, plan[1])
         lines.append(body)
         lines.append("")
         cases.append({"name": fname, "method": method_label, "kind": kind,

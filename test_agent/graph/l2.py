@@ -146,8 +146,15 @@ def build_l2_skills(runner) -> dict[str, Skill]:
             if not config.L2_BLACKBOX_ENABLED:   # E6 L2E1：无黑盒轨（契约/需求用例跳过）
                 contract_code, cases, happy, skipped = "", [], {}, []
             else:
+                db_combo = None
+                if config.DB_COMBO_ENABLED:      # A1 组合断言（sqlite 家族 fail-open 探测）
+                    from ..skills import db_combo
+                    det = db_combo.probe(ws)
+                    if det["db_file"] and det["tables"]:
+                        db_combo = det
                 contract_code, cases, happy, skipped = cg.render_contract_module(
-                    endpoints, f"http://127.0.0.1:{args.get('service_port', config.L2_SERVICE_PORT)}")
+                    endpoints, f"http://127.0.0.1:{args.get('service_port', config.L2_SERVICE_PORT)}",
+                    db_combo=db_combo)
             seq_code, seq_cases = cg.render_sequence_module(
                 args.get("scenarios") or [], happy,
                 f"http://127.0.0.1:{args.get('service_port', config.L2_SERVICE_PORT)}",

@@ -284,6 +284,7 @@ LOOP_ROUTER_HYP_GATE = {"vague_gte": 1,           # S3.vague_words ≥ 此值 �
 CONVENTION_EXEMPT_ENABLED = _flag("MTA_CONVENTION_EXEMPT", True)   # 件②（2026-12-02 拍板 A 默认开）：basis=惯例 的假设命中用例改标 expected_basis=惯例 → 审计/lane 自动进争议区
 BASIS_SCOPE_ENABLED = _flag("MTA_BASIS_SCOPE", True)   # R6 数字锚加端点限定：引用状态码的期望子句，码不在需求原文或资源与码所在需求行无交集 → 判不可溯（不看依据标签，根治在 oracle）。（2026-12-02 验收 PASS 后用户拍板翻默认开）
 EXPECT_ANCHOR_ENABLED = _flag("MTA_EXPECT_ANCHOR", False)  # Q0 预期族锚定（2026-12-02）：泛需求明示"非法输入/错误处理"短语族 → 子句引用 4xx 码视为族级已锚上（R6 码级/资源级判定之后的语义补层；跨资源否决不豁免）。默认关=验收批（go×5+corpus-001×5）PASS 后翻默认开待拍板
+DB_COMBO_ENABLED = _flag("MTA_DB_COMBO", False)        # A1 契约+db_assert 组合断言（总包 v3 2026-12-02）：sqlite 家族写操作用例自动注入"请求后查库"断言（落库/不落库；表名与 DB 路径源码静态提取，提取失败不注入=fail-open）。默认关=Q6 靶场验收批 PASS 后待拍板
 # —— 阶段 3·件③ 工具乙档最小可运行版（2026-12-01 设计方案-阶段3 §4；默认关=能力菜单零新增） ——
 # 工作区内白名单工具：catalog.json 条目 kind=local-script、status∈(verified,active)、语言/applies
 # 匹配、任务内未禁用且已启用数<TOOL_B_MAX_PER_TASK 才入菜单（Capability id=tool_<id>，R0 observe）。
