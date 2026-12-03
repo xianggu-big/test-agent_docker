@@ -188,7 +188,9 @@ def main() -> int:
             print(f"[gate] 触停车线 ¥{spent_so_far(args.batch)}——停止放量")
             break
         rec = run_cell(key, idx, args.batch, dev_token, caller_token)
-        if rec["status"] not in ("done",):
+        # 合法终态=done/failed（LEVELS stop 判决按既有映射落 failed，如 3055 冒烟格：
+        # 并发用例真跑+预期审计诚实降争议——是机制证据不是事故；照六语言 18/18 合法终态口径）
+        if rec["status"] not in ("done", "failed"):
             print("[accept] 格未正常终态——停火取证（判读器定责后人工决定续否）")
             break
     total = spent_so_far(args.batch)

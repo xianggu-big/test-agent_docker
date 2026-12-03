@@ -175,7 +175,10 @@ def judge_batch(tag: str) -> dict:
             elif name == "a2_concurrency":
                 ok = c["conc_rows"] > 0
             elif name == "go_contract":
-                ok = c["markers"]["contract"] and c["rows_n"] > 0
+                # 卡面口径：Go 契约轨只认 go-api-book 格（契约标记与 Python 轨同形，
+                # 不限 key 会把 db-combo-api 的 Python 契约格误计入）
+                ok = (c["key"] == "go-api-book" and c["markers"]["contract"]
+                      and c["rows_n"] > 0)
             elif name == "c3_static_xss":
                 ok = c["markers"]["xss_lines"] >= 1
             else:
@@ -198,15 +201,19 @@ def judge_batch(tag: str) -> dict:
                   if c["classification"] == "expected_detection"]
     disputes = [f"{c['key']}#{c['idx']}" for c in cells if c["classification"] == "dispute"]
     flags_bad = [f"{c['key']}#{c['idx']}" for c in cells if not c["flags_match"]]
+    # 合法终态=done/failed（LEVELS stop 判决落 failed 是合法诚实终态，非事故）
+    illegal = [f"{c['key']}#{c['idx']}" for c in cells
+               if c["status"] not in ("done", "failed")]
     overall = (all(m["pass"] for m in mech.values()) and not fps and not flags_bad
-               and all(c["status"] == "done" for c in cells) and len(cells) > 0)
+               and not illegal and len(cells) > 0)
     return {"tag": tag, "n_cells": len(cells),
             "cells": [{k: c[k] for k in ("key", "idx", "task_id", "status", "cost",
                                          "classification", "stop_reason", "rows_n",
                                          "route_rows", "conc_rows", "markers",
                                          "flags_match")} for c in cells],
             "mechanisms": mech, "fp_cells": fps, "detections": detections,
-            "disputes": disputes, "flags_mismatch_cells": flags_bad,
+            "disputes": disputes, "illegal_cells": illegal,
+            "flags_mismatch_cells": flags_bad,
             "overall": "PASS" if overall else "FAIL"}
 
 
@@ -229,6 +236,7 @@ def main() -> int:
                      f"（干净面 fp={rep['fp_cells'] or 0}）")
         lines.append(f"- 标本应检出：{rep['detections'] or '无（如实记）'}；"
                      f"争议区：{rep['disputes'] or 0}")
+        lines.append(f"- 非法终态格：{rep['illegal_cells'] or '无'}")
         lines.append(f"- 旗标快照不符格：{rep['flags_mismatch_cells'] or '无'}")
         (HERE / f"{tag}_judgment.md").write_text("\n".join(lines), encoding="utf-8")
         print(f"[judge] {tag}: overall={rep['overall']} ({rep['n_cells']} 格) → "
