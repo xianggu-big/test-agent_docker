@@ -178,6 +178,16 @@ ROUTES: list[Route] = [
     Route("l4_acceptance", "L4 验收（GWT 清单）",
           [("lang_eq", "python"), ("flag", "has_http_framework")],
           {"image": "config:IMAGE_PY", "skill": "l4"}, "acceptance", "high", 40),
+    # 2026-12-03 三包装配 §0.3：Go 契约轨消费点。Go 的 L2/L3 执行链早已在 graph/l2.py
+    # （_start_service_go/go build/同容器 pytest，镜像 mta-test:go127 已烤进 python3+requests+pytest），
+    # 此前被 lang_eq=python 锁死、94ba6e1 的 Go HTTP 信号无人消费。镜像两条 Go 专用路线
+    # （不改 evaluate_route 语义，Python 路线零风险）；L4 纯 LLM 生成无容器与语言无关，不镜像。
+    Route("l2_contract_http_go", "L2 契约/HTTP·Go（同容器 pytest+requests）",
+          [("lang_eq", "go"), ("flag", "has_http_framework")],
+          {"image": "config:IMAGE_GO", "skill": "l2"}, "contract", "medium", 20),
+    Route("l3_scenario_go", "L3 场景测试·Go",
+          [("lang_eq", "go"), ("flag", "has_http_framework")],
+          {"image": "config:IMAGE_GO", "skill": "l3"}, "scenario", "high", 30),
     Route("ui_static_dom", "UI 静态 DOM（ui_assert·Playwright）",
           [("min_files", ("js", 1))],
           {"image": "config:IMAGE_UI", "skill": "ui_assert"}, "dom_snapshot", "medium", 20),
@@ -208,7 +218,9 @@ ROUTES: list[Route] = [
 _OBSERVATION = {
     "l1_unit_pytest": "in_process",              # 进程内直接调用被测函数
     "l2_contract_http": "http",                  # HTTP 请求 + 响应契约
+    "l2_contract_http_go": "http",               # 同上（Go 同容器形态）
     "l3_scenario": "http",                       # HTTP 业务流序列
+    "l3_scenario_go": "http",                    # 同上（Go 同容器形态）
     "l4_acceptance": "human_review",             # GWT 清单辅助人工确认（非自动观察）
     "ui_static_dom": "dom",                      # DOM 可达性树
     "ui_interaction_idempotency": "dom",         # DOM 交互后状态
@@ -264,7 +276,9 @@ def route_plan(requirement: str, features: dict, language: str | None = None,
     out = []
     for route in ROUTES:
         # 语言旗标联动：L2/L3/L4 关闭时按既有开关语义剔除（诚实记录）
-        if route.id in ("l2_contract_http", "l3_scenario", "l4_acceptance") \
+        # 2026-12-03：Go 镜像路线（*_go）走同一开关——旗标键取路线 id 的首段（l2/l3）
+        if route.id in ("l2_contract_http", "l3_scenario", "l4_acceptance",
+                        "l2_contract_http_go", "l3_scenario_go") \
                 and not flags.get(route.id.split("_")[0]):
             out.append({"route_id": route.id, "name": route.name, "selected": False,
                         "reason": f"路线随执行链路开关关闭（{route.id.split('_')[0]} 旗标 off）",
