@@ -89,10 +89,15 @@ def test_no_sensitive_storage(pw, page_name):
     page = ctx.new_page()
     page.goto(f"{{BASE_URL}}/{{page_name}}")
     page.wait_for_timeout(200)
+    # cookie→dict（与 ls/ss 同形）：裸 document.cookie 是 str，循环里 (kv or {{}}).items()
+    # 会 AttributeError——页面只要种了 cookie 整条路线就炸成 case_defect（2026-12-03 修）
     store = page.evaluate(
         "() => ({{ls: Object.fromEntries(Object.entries(localStorage)), "
         "ss: Object.fromEntries(Object.entries(sessionStorage)), "
-        "ck: document.cookie}})")
+        "ck: Object.fromEntries(document.cookie.split(';')"
+        ".filter(function(c){{return c.indexOf('=')>=0}})"
+        ".map(function(c){{var i=c.indexOf('=');"
+        "return [c.slice(0,i).trim(), c.slice(i+1)]}}))}})")
     ctx.close()
     hits = []
     for bucket, kv in store.items():
