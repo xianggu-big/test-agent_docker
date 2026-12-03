@@ -59,6 +59,7 @@ def extract_form_fields(ws: str | Path, max_cases: int = 6) -> list[dict]:
                     "name": f"test_表单长度越界_{Path(p.stem)}_{name}",
                     "page": p.name, "field": name, "kind": "maxlength",
                     "fill_value": "a" * (int(attrs["maxlength"]) + 1),
+                    "max": int(attrs["maxlength"]),
                     "form": form_ids[0] if form_ids else "",
                 })
             if field_type in ("email", "url"):
@@ -116,7 +117,17 @@ def test_form_validation(pw, case):
     el = page.locator("#" + case["field"]) if page.locator("#" + case["field"]).count() \\
         else page.locator("[name='" + case["field"] + "']")
     el.fill(case["fill_value"])
-    # 提交：回车（表单内单字段）或点击首个 submit
+    page.wait_for_timeout(80)
+    if case["kind"] == "maxlength":
+        # 2026-12-03 误报闸防翻：maxlength 的浏览器正确形态=静默截断（无校验消息、
+        # 页面不变）——照"校验提示"断言会在完全正确的页面报缺陷。真 oracle=约束生效：
+        # 填入 maxlength+1 字符，value 只留 maxlength 个。
+        vlen = len(el.input_value())
+        ctx.close()
+        assert vlen <= case["max"], (
+            f"maxlength={{case['max']}} 未生效：{{vlen}} 字符被接受（长度边界失效）")
+        return
+    # 提交：回车（非法输入被 HTML5 拦下，不会真导航）
     el.press("Enter")
     page.wait_for_timeout(200)
     # 双通道：原生校验消息非空 或 页面出现提示（内容变化=提示元素渲染）
@@ -127,3 +138,20 @@ def test_form_validation(pw, case):
         f"非法输入({{case['kind']}})未被校验拦截：validationMessage="
         f"{{vm!r}} 页面无提示变化（{{before}}→{{after}}）")
 '''
+
+
+def run_form_routes(api_key: str, args: dict, task_id: int, runner) -> str:
+    """路线执行入口（三包装配 §0.2 接线，2026-12-03；对齐 run_idempotency 契约）：
+    确定性提取校验场景 → 渲染脚本 → 共享执行段（playwright 容器真跑，junit 权威）。
+    输出 schema 与 run_idempotency 同键，static_draft 聚合零新增解析。"""
+    from ._ui_route_runner import run_ui_scripts
+    ws = Path(args["workspace"])
+    cases = extract_form_fields(ws)
+    if not cases:
+        return json.dumps({"generated": 0,
+                           "reason": "未发现带约束的表单字段（无 oracle 不生成，fail-open）"},
+                          ensure_ascii=False)
+    script = render_form_script(cases, "file:///work", "/tmp/form_junit.xml")
+    d = run_ui_scripts(args, task_id, runner, [("test_form_routes_r1.py", script)])
+    d["generated"] = len(cases)
+    return json.dumps(d, ensure_ascii=False)

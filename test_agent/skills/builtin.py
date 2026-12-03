@@ -257,6 +257,31 @@ def build_skills(runner) -> dict[str, Skill]:
         from .ui_idempotency import run_idempotency
         return run_idempotency(args.get("api_key") or "", args, task_id, runner)
 
+    def ui_form_routes(task_id: int, args: dict) -> str:
+        # 三包装配 §0.2（2026-12-03）：B1 表单校验（等价类模板，零 LLM）
+        from .form_routes import run_form_routes
+        return run_form_routes(args.get("api_key") or "", args, task_id, runner)
+
+    def ui_network_routes(task_id: int, args: dict) -> str:
+        # B2 网络条件注入（四态模板，零 LLM）
+        from .network_routes import run_network_routes
+        return run_network_routes(args.get("api_key") or "", args, task_id, runner)
+
+    def ui_navigation_routes(task_id: int, args: dict) -> str:
+        # B4 路由导航（hash 四场景，零 LLM）
+        from .navigation_routes import run_navigation_routes
+        return run_navigation_routes(args.get("api_key") or "", args, task_id, runner)
+
+    def ui_storage_audit(task_id: int, args: dict) -> str:
+        # C1 存储敏感信息审计（静态线索+动态词表法，零 LLM）
+        from .storage_audit import run_storage_audit
+        return run_storage_audit(args.get("api_key") or "", args, task_id, runner)
+
+    def ui_listener_leak(task_id: int, args: dict) -> str:
+        # C2 监听器泄漏（CDP 计数增量口径，零 LLM）
+        from .listener_leak import run_listener_leak
+        return run_listener_leak(args.get("api_key") or "", args, task_id, runner)
+
     return {
         "install_deps": Skill(
             name="install_deps", description="容器内安装被测项目 Python 依赖（三类清单探测分流）",
@@ -295,5 +320,27 @@ def build_skills(runner) -> dict[str, Skill]:
         "ui_idempotency": Skill(
             name="ui_idempotency", description="UI 交互幂等（期 A）：对带 id 交互元素执行单击/双击/三连击，oracle=状态不变量（重复触发不得改变计数），不依赖 LLM 判定；结果对齐 evaluate/attribution 契约",
             func=ui_idempotency, risk_level="medium", timeout_ms=420_000,
+            arg_schema={"workspace": "str"}),
+        # —— 三包装配 §0.2 五件（2026-12-03）：与 ui_idempotency 同契约（workspace 入参，
+        #    junit 权威，rows origin=generated，static_draft 聚合落库） ——
+        "ui_form_routes": Skill(
+            name="ui_form_routes", description="UI 表单校验（B1）：HTML 静态提取 required/maxlength/pattern/type 约束→等价类校验场景模板，容器内 Playwright 真跑；断言双通道（原生 validationMessage 非空或页面提示变化），junitxml 权威",
+            func=ui_form_routes, risk_level="medium", timeout_ms=420_000,
+            arg_schema={"workspace": "str"}),
+        "ui_network_routes": Skill(
+            name="ui_network_routes", description="UI 网络条件注入（B2）：离线/route.abort/延迟/慢网连点四态场景模板，容器内真跑；oracle=不崩（body 在+零未捕获异常）+反馈面如实记录（弱 oracle 不硬断），junitxml 权威",
+            func=ui_network_routes, risk_level="medium", timeout_ms=420_000,
+            arg_schema={"workspace": "str"}),
+        "ui_navigation_routes": Skill(
+            name="ui_navigation_routes", description="UI 路由导航（B4）：hash 路由四场景（导航/back/deep-link/404）逐页渲染脚本真跑，深链直达与未知路由视图断言，junitxml 权威",
+            func=ui_navigation_routes, risk_level="medium", timeout_ms=420_000,
+            arg_schema={"workspace": "str"}),
+        "ui_storage_audit": Skill(
+            name="ui_storage_audit", description="UI 存储敏感信息审计（C1）：静态层扫描存储写入面+高危键名线索，动态层 Playwright 读 localStorage/sessionStorage/cookie 全量过敏感词表（值脱敏不落原值），junitxml 权威",
+            func=ui_storage_audit, risk_level="medium", timeout_ms=420_000,
+            arg_schema={"workspace": "str"}),
+        "ui_listener_leak": Skill(
+            name="ui_listener_leak", description="UI 监听器泄漏（C2）：Playwright CDP getEventListeners 对 window/document 计数，进出 N=5 次增量口径（三采样防抖，内建基线不计），junitxml 权威",
+            func=ui_listener_leak, risk_level="medium", timeout_ms=420_000,
             arg_schema={"workspace": "str"}),
     }

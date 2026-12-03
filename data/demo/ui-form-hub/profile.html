@@ -1,0 +1,22 @@
+<!doctype html>
+<html lang="zh">
+<head><meta charset="utf-8"><title>个人资料</title></head>
+<body>
+  <nav>
+    <a href="index.html">首页</a>
+    <a href="profile.html">个人资料</a>
+    <a href="specimen-sensitive.html">令牌演示</a>
+    <a href="xss-sink.html">评论预览</a>
+  </nav>
+  <h1>个人资料</h1>
+  <form id="profile" action="#" method="post">
+    <input id="nick" name="nick" required maxlength="12" placeholder="昵称(必填,≤12)">
+    <input id="site" name="site" type="url" placeholder="主页(格式)">
+    <button id="btnSaveProfile" type="submit">保存资料</button>
+  </form>
+  <script>
+    // 良性写入（会话级购物车计数，键名不含敏感词）
+    sessionStorage.setItem('cartCount', '0');
+  </script>
+</body>
+</html>

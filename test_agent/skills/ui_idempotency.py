@@ -41,6 +41,12 @@ def extract_idem_candidates(ws: str | Path, max_cases: int = 3) -> list[dict]:
         lists = [(m.group(1), m.group(2)) for m in _LIST_RE.finditer(html)]
         for m in _BTN_RE.finditer(html):
             tag = m.group(0)
+            # 2026-12-03 误报闸防翻（三包装配验收前置）：提交控件不进幂等候选——
+            # 点击 submit=表单提交/页面重载，"首击状态必须变化"的 oracle 对其无意义，
+            # 干净表单页会整格误报。两个标本靶场（ui-idem-defect/ui-spa-nav）均为
+            # 裸 <button>（非 type=submit），不受影响
+            if re.search(r"type\s*=\s*[\"']submit[\"']", tag, re.I):
+                continue
             idm = _ID_RE.search(tag)
             if not idm:
                 continue                      # v1 只取带 id 的按钮（定位稳定性）

@@ -68,3 +68,15 @@ def test_无候选如实降级(tmp_path):
         def __getattr__(self, n): raise AssertionError("无候选不应起容器")
     out = json.loads(m.run_idempotency("ollama", {"workspace": str(tmp_path)}, 1, _R()))
     assert out["generated"] == 0 and "候选" in out["reason"]
+
+
+def test_提交控件不进幂等候选(tmp_path):
+    """2026-12-03 误报闸防翻：点击 submit=表单提交/页面重载，"首击状态必须变化"
+    的 oracle 对其无意义，干净表单页会整格误报——提交控件跳过。"""
+    _mk_page(tmp_path, body=(
+        '<form id="f"><input id="u" required>'
+        '<button id="btnGo" type="submit">提交</button></form>'
+        '<ul id="list"><li>1</li></ul>'))
+    from test_agent.skills.ui_idempotency import extract_idem_candidates
+    cases = extract_idem_candidates(tmp_path)
+    assert all("btnGo" not in c["selector"]["spec"][1] for c in cases)

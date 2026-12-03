@@ -82,3 +82,19 @@ def test_no_listener_leak(pw, page_name):
         f"监听器泄漏（进出 {{N_ENTER}} 次净增）：{{leaks}}"
         "——CDP getEventListeners 计数法（增量口径，内建监听基线不计）")
 '''
+
+
+def run_listener_leak(api_key: str, args: dict, task_id: int, runner) -> str:
+    """路线执行入口（三包装配 §0.2 接线，2026-12-03；对齐 run_idempotency 契约）：
+    静态页清单 → 渲染 CDP 计数脚本 → 共享执行段（junit 权威）。诚实边界随行：
+    getEventListeners 只在 chromium CDP 域可用，计数只看增量（内建基线不计）。"""
+    from ._ui_route_runner import run_ui_scripts
+    pages = discover_pages(args["workspace"])
+    if not pages:
+        return json.dumps({"generated": 0,
+                           "reason": "无 HTML 页面（监听器泄漏路线无执行对象）"},
+                          ensure_ascii=False)
+    script = render_leak_script(pages, "file:///work", "/tmp/leak_junit.xml")
+    d = run_ui_scripts(args, task_id, runner, [("test_listener_leak_r1.py", script)])
+    d["generated"] = len(pages)
+    return json.dumps(d, ensure_ascii=False)

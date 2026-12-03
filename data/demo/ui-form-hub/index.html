@@ -1,0 +1,37 @@
+<!doctype html>
+<html lang="zh">
+<head><meta charset="utf-8"><title>表单中心·首页</title></head>
+<body>
+  <nav>
+    <a href="index.html">首页</a>
+    <a href="profile.html">个人资料</a>
+    <a href="specimen-sensitive.html">令牌演示</a>
+    <a href="xss-sink.html">评论预览</a>
+  </nav>
+  <h1>注册</h1>
+  <form id="signup" action="#" method="post">
+    <input id="user" name="user" required maxlength="8" placeholder="用户名(必填,≤8)">
+    <input id="mail" name="mail" type="email" required placeholder="邮箱(必填,格式)">
+    <input id="zip" name="zip" pattern="\d{6}" placeholder="邮编(6位数字)">
+    <input id="bio" name="bio" maxlength="20" placeholder="简介(≤20)">
+    <button id="btnSubmit" type="submit">提交注册</button>
+  </form>
+  <h2>操作日志</h2>
+  <ul id="oplog"></ul>
+  <button id="btnLog" onclick="logOnce()">记一条操作日志</button>
+  <script>
+    // 良性写入（C1 干净面：键名不含敏感词，词表不应命中）
+    localStorage.setItem('theme', 'dark');
+    localStorage.setItem('visits', '1');
+    // 幂等守卫（B3 干净面：重复点击不再追加）
+    var logged = false;
+    function logOnce() {
+      if (logged) return;
+      logged = true;
+      var li = document.createElement('li');
+      li.textContent = '操作已记录';
+      document.getElementById('oplog').appendChild(li);
+    }
+  </script>
+</body>
+</html>

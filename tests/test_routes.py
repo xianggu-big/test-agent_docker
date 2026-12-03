@@ -49,7 +49,7 @@ def test_全部路线都有判定结果_无遗漏():
     f = extract_route_features("D:/test agent_docker/data/demo/go-ver-gate")
     plan = route_plan("x", {**f, "language": "go"})
     assert {r["route_id"] for r in plan["routes"]} == {r.id for r in ROUTES}
-    assert len(plan["routes"]) == 13                      # 2026-11-10 D+：9→11（差分+快照）；2026-12-03 三包装配 §0.3：11→13（Go 契约 L2/L3 镜像路线）
+    assert len(plan["routes"]) == 18                      # 2026-11-10 D+：9→11（差分+快照）；2026-12-03 三包装配 §0.3：11→13（Go 契约 L2/L3 镜像路线）；§0.2：13→18（五件 UI/审计路线）
     for r in plan["routes"]:
         assert isinstance(r["selected"], bool) and r["reason"]
 

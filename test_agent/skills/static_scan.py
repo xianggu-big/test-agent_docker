@@ -87,9 +87,12 @@ def scan_workspace(ws: Path, max_funcs: int = 20) -> dict:
     lang_counts: dict[str, int] = {}
 
     for p in sorted(ws.rglob("*")):
+        # 2026-12-03 三包装配执行时修正：.html/.htm/.vue 入白名单——C3 XSS 汇点规则
+        # 此前对纯 HTML 项目永不命中（规则在白名单外空转，ui-form-hub 靶场实锤：
+        # innerHTML 汇点 0 命中）；线索口径不变（命中=测试设计应聚焦的安全面）
         if not p.is_file() or p.suffix.lower() not in (".py", ".js", ".ts", ".jsx", ".tsx",
                                                        ".java", ".go", ".c", ".cpp", ".cc", ".h",
-                                                       ".cs", ".php"):
+                                                       ".cs", ".php", ".html", ".htm", ".vue"):
             continue
         if any(part in config.SKIP_DIRS for part in p.parts):
             continue
@@ -103,7 +106,8 @@ def scan_workspace(ws: Path, max_funcs: int = 20) -> dict:
         lang = {".py": "python", ".js": "javascript", ".jsx": "javascript",
                 ".ts": "typescript", ".tsx": "typescript", ".java": "java",
                 ".go": "go", ".c": "c", ".cpp": "cpp", ".cc": "cpp", ".h": "c",
-                ".cs": "csharp", ".php": "php"}.get(ext, "")
+                ".cs": "csharp", ".php": "php", ".html": "html", ".htm": "html",
+                ".vue": "html"}.get(ext, "")
         lang_counts[lang] = lang_counts.get(lang, 0) + len(lines)
         sym_re = next((r for name, r in _SYMBOL_RES if name == lang), None)
         cur_func: tuple[str, int, str] | None = None

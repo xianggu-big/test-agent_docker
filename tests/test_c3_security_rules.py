@@ -66,3 +66,14 @@ def test_既有规则零变化():
     names = [n for n, _ in _RISK_PATTERNS]
     assert "裸 sleep（时序依赖嫌疑）" in names          # 既有成员不丢
     assert len(names) == 9                             # 1 旧 + 8 新
+
+
+def test_html家族入扫描白名单_纯HTML项目XSS汇点可命中(tmp_path):
+    """2026-12-03 三包装配执行时修正：.html/.htm/.vue 此前不在扫描白名单——C3 XSS
+    汇点规则对纯 HTML 项目永不命中（规则空转）。纯 HTML 汇点页必须被扫出。"""
+    (tmp_path / "page.html").write_text(
+        "<script>document.getElementById('out').innerHTML = location.hash;</script>",
+        encoding="utf-8")
+    res = scan_workspace(tmp_path)
+    assert res["files"] == 1
+    assert "XSS 汇点 innerHTML" in str(res["risk_lines"])

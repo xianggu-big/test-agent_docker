@@ -109,3 +109,38 @@ def test_no_sensitive_storage(pw, page_name):
         f"敏感信息明文落存储：{{hits[:4]}}（{{page_name}}）"
         "——存储层敏感词词表法（C1 线索口径，人工复核定性）")
 '''
+
+
+def run_storage_audit(api_key: str, args: dict, task_id: int, runner) -> str:
+    """路线执行入口（三包装配 §0.2 接线，2026-12-03；对齐 run_idempotency 契约）：
+    静态层扫描留线索（写入面+高危键名，随输出落台账）→ 动态层渲染三存储审计脚本
+    → 共享执行段（junit 权威）。无页面时静态线索仍如实带出（不虚报已执行）。"""
+    from ._ui_route_runner import run_ui_scripts
+    ws = Path(args["workspace"])
+    haz = scan_storage_hazards(ws)
+    pages = _dynamic_pages(ws)
+    if not pages:
+        return json.dumps({"generated": 0,
+                           "reason": "无 HTML 页面（动态审计无执行对象）",
+                           "static_hints": {"n_writes": haz["n_writes"],
+                                            "sensitive_keys": haz["sensitive_keys"]}},
+                          ensure_ascii=False)
+    script = render_storage_script(pages, "file:///work", "/tmp/storage_junit.xml")
+    d = run_ui_scripts(args, task_id, runner, [("test_storage_audit_r1.py", script)])
+    d["generated"] = len(pages)
+    d["static_hints"] = {"n_writes": haz["n_writes"], "sensitive_keys": haz["sensitive_keys"]}
+    return json.dumps(d, ensure_ascii=False)
+
+
+def _dynamic_pages(ws: Path, max_pages: int = 2) -> list[str]:
+    """动态层执行对象页清单（与 network_routes.discover_pages 同口径；本地复写避免
+    跨模块依赖方向反转——storage_audit 不 import network_routes）。"""
+    pages = []
+    for p in sorted(ws.rglob("*.htm*")):
+        if any(part in (".git", "node_modules", "vendor") for part in
+               p.relative_to(ws).parts):
+            continue
+        pages.append(p.name)
+        if len(pages) >= max_pages:
+            break
+    return pages

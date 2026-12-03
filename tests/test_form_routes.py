@@ -60,3 +60,14 @@ def test_封顶max_cases(tmp_path):
         '<input id="e" required><input id="g" required>'
         "<input id=\"h\" required></form>", encoding="utf-8")
     assert len(extract_form_fields(p, max_cases=6)) <= 6
+
+
+def test_maxlength用例携带max_渲染走截断断言(tmp_path):
+    """2026-12-03 误报闸防翻：maxlength 的浏览器正确形态=静默截断（无校验消息），
+    照"校验提示"断言会在正确页面报缺陷——oracle 改为"约束生效：value 只留 max 个"。"""
+    cases = extract_form_fields(_write_fixture(tmp_path))
+    ml = [c for c in cases if c["kind"] == "maxlength"]
+    assert ml and all(c["max"] == 8 for c in ml)          # fixture maxlength=8
+    code = render_form_script(cases, "file:///work", "/tmp/f.xml")
+    assert "input_value" in code                          # 截断断言分支
+    assert 'case["kind"] == "maxlength"' in code          # 按 kind 分流

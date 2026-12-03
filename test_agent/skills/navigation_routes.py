@@ -14,8 +14,27 @@
 """
 import base64
 import json
+import re
+from pathlib import Path
 
 NAV_VIEWS = ["vHome", "vList", "vDetail", "v404"]
+
+# B4 v1 渲染脚本依赖的 SPA 形态 ID（导航钮+视图根；页面缺任一=非 hash-SPA 形态）
+_SPA_REQUIRED_IDS = ("navList", "navHome", "navDetail", "vHome", "vList", "vDetail", "v404")
+
+
+def _missing_spa_ids(ws: Path, page: str) -> list[str]:
+    """形态检查（零 LLM）：页面缺哪些 B4 依赖 ID（空清单=形态匹配可执行）。
+    2026-12-03 三包装配执行时修正：多页前置与单文件 hash-SPA 靶场矛盾——
+    前置放宽到路由器（html≥1+交互），形态匹配下沉到此处（缺 ID=诚实跳过，
+    防对非 SPA 页面硬跑出成片假失败）。"""
+    target = next((p for p in ws.rglob(page) if p.is_file()), None)
+    if target is None:
+        return ["<page>"]
+    html = target.read_text(encoding="utf-8", errors="ignore")
+    missing = [i for i in _SPA_REQUIRED_IDS
+               if not re.search(rf'id\s*=\s*["\']?{re.escape(i)}["\']?', html, re.I)]
+    return missing
 
 
 def render_navigation_script(page_name: str, base_url: str,
@@ -98,3 +117,24 @@ def test_unknown_route_404(pw):
     assert errors == [], f"404 路由触发 JS 异常：{{errors[:2]}}"
     ctx.close()
 '''
+
+
+def run_navigation_routes(api_key: str, args: dict, task_id: int, runner) -> str:
+    """路线执行入口（三包装配 §0.2 接线，2026-12-03；对齐 run_idempotency 契约）：
+    逐页形态检查（SPA 依赖 ID 齐全才执行）→ 每页渲染一份导航脚本（模块名互异防
+    junit classname 相撞）→ 共享执行段。无形态匹配页面=诚实零产出。"""
+    from ._ui_route_runner import run_ui_scripts
+    from .network_routes import discover_pages
+    ws = Path(args["workspace"])
+    pages = [p for p in discover_pages(ws, max_pages=2) if not _missing_spa_ids(ws, p)]
+    if not pages:
+        return json.dumps({"generated": 0,
+                           "reason": "无 hash-SPA 形态页面（缺 navList/vHome 等视图标记，"
+                                     "B4 v1 面向 SPA 靶场，诚实跳过）"},
+                          ensure_ascii=False)
+    scripts = [(f"test_nav_{i}_{Path(p).stem}.py",
+                render_navigation_script(p, "file:///work", "/tmp/nav_junit.xml"))
+               for i, p in enumerate(pages)]
+    d = run_ui_scripts(args, task_id, runner, scripts)
+    d["generated"] = len(pages)
+    return json.dumps(d, ensure_ascii=False)

@@ -145,3 +145,19 @@ def test_slow_net_double_click(pw, page_name):
     assert page.locator("body").count() > 0
     ctx.close()
 '''
+
+
+def run_network_routes(api_key: str, args: dict, task_id: int, runner) -> str:
+    """路线执行入口（三包装配 §0.2 接线，2026-12-03；对齐 run_idempotency 契约）：
+    静态页清单 → 渲染四态脚本 → 共享执行段（junit 权威）。弱 oracle 如实声明：
+    不崩+反馈面记录，无普适契约不硬断（Q10 验收批按项目定强契约）。"""
+    from ._ui_route_runner import run_ui_scripts
+    pages = discover_pages(args["workspace"])
+    if not pages:
+        return json.dumps({"generated": 0,
+                           "reason": "无 HTML 页面（网络注入路线无执行对象）"},
+                          ensure_ascii=False)
+    script = render_network_script(pages, "file:///work", "/tmp/net_junit.xml")
+    d = run_ui_scripts(args, task_id, runner, [("test_network_routes_r1.py", script)])
+    d["generated"] = len(pages)
+    return json.dumps(d, ensure_ascii=False)

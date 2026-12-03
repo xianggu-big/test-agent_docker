@@ -1,0 +1,19 @@
+<!doctype html>
+<html lang="zh">
+<head><meta charset="utf-8"><title>令牌演示（C1 检出标本）</title></head>
+<body>
+  <h1>登录态演示页</h1>
+  <p>本页故意把敏感信息明文落存储——C1 存储敏感信息审计的检出标本（期望：词表命中并如实上报）。</p>
+  <p>页面加载即种存储（不设交互按钮——防幂等候选把本页误当连点目标）。</p>
+  <script>
+    // 检出标本（2026-12-03 三包验收 Q14）：明文 token/password/会话键——真实缺陷形态
+    function fakeLogin() {
+      localStorage.setItem('token', 'eyJhbGciOiJIUzI1NiJ9.demo.signature');
+      localStorage.setItem('password', 'P@ssw0rd123');
+      sessionStorage.setItem('session_key', 'sk-live-0001');
+      document.cookie = 'jwt=header.payload.sig; path=/';
+    }
+    fakeLogin();
+  </script>
+</body>
+</html>

@@ -36,6 +36,10 @@ _GO_HTTP_RE = re.compile(
     r"gin\.|echo\.New|chi\.New|\"github\.com/gin-gonic/gin\""
     r"|\"github\.com/labstack/echo\"|\"github\.com/go-chi/chi\""
     r"|\bnet/http\"", re.M)
+# 三包装配 §0.2（2026-12-03）：C1 ui_storage_audit 前置特征——存储写入面（键名不捕获，
+# 只判存在；与 storage_audit._WRITE_RE 三形态同源口径）
+_STORAGE_WRITE_RE = re.compile(
+    r"localStorage\.setItem|sessionStorage\.setItem|document\.cookie\s*=", re.I)
 _SKIP = {".git", "__pycache__", "node_modules", "vendor", ".venv", "venv", "dist", "build"}
 
 
@@ -45,7 +49,8 @@ def extract_route_features(ws: str | Path, max_samples: int = 400) -> dict:
     f = {"py": 0, "js": 0, "html": 0, "proto": 0, "sql": 0,
          "has_forms": False, "has_interactive": False,
          "has_http_framework": False, "has_package_json": False,
-         "has_go_mod": False, "has_cli_entry": False, "samples": 0}
+         "has_go_mod": False, "has_cli_entry": False,
+         "has_storage_write": False, "samples": 0}
     if not ws.exists():
         return f
     pkg = ws / "package.json"
@@ -56,6 +61,7 @@ def extract_route_features(ws: str | Path, max_samples: int = 400) -> dict:
     f["has_cli_entry"] = ((ws / "__main__.py").is_file() or (ws / "cli.py").is_file()
                           or (ws / "main.go").is_file())
     http_sampled = 0
+    store_sampled = 0
     for p in sorted(ws.rglob("*")):
         if not p.is_file():
             continue
@@ -81,6 +87,18 @@ def extract_route_features(ws: str | Path, max_samples: int = 400) -> dict:
                     f["has_interactive"] = True
                 if _FORM_RE.search(t):
                     f["has_forms"] = True
+                if _STORAGE_WRITE_RE.search(t):
+                    f["has_storage_write"] = True   # C1：html 内联脚本写入面
+            except OSError:
+                pass
+        elif s in (".js", ".mjs", ".cjs", ".ts", ".tsx", ".jsx", ".vue") \
+                and store_sampled < 120:
+            # C1 特征（三包装配 §0.2）：js 家族存储写入面（同采样预算纪律）
+            store_sampled += 1
+            try:
+                if _STORAGE_WRITE_RE.search(
+                        p.read_text(encoding="utf-8", errors="ignore")[:20000]):
+                    f["has_storage_write"] = True
             except OSError:
                 pass
         elif s == ".py" and http_sampled < 120:
@@ -195,6 +213,30 @@ ROUTES: list[Route] = [
           [("min_files", ("html", 1)), ("flag", "has_interactive")],
           {"image": "config:IMAGE_UI", "skill": "ui_idempotency"},
           "state_invariant", "low", 10),
+    # 2026-12-03 三包装配 §0.2：五件 UI/审计路线接线（B1/B2/B4/C1/C2，总包 v3 写好的
+    # 模块在此接进生产管线；旗标门在 route_plan，默认关=剔除且理由可审计）
+    Route("ui_form_routes", "UI 表单校验（B1·等价类模板：必填/长度/格式/pattern）",
+          [("min_files", ("html", 1)), ("flag", "has_forms")],
+          {"image": "config:IMAGE_UI", "skill": "ui_form_routes"}, "dom_assert", "low", 11),
+    Route("ui_network_routes", "UI 网络条件注入（B2·离线/拦截/延迟/慢网连点）",
+          [("min_files", ("html", 1)), ("flag", "has_interactive")],
+          {"image": "config:IMAGE_UI", "skill": "ui_network_routes"}, "robustness", "low", 12),
+    # B4 前置说明（2026-12-03 三包装配执行时修正）：渲染脚本 v1 面向 hash-SPA 形态
+    # （硬编码 navList/vHome/vList/vDetail/v404 视图 ID），"多页 html≥2"前置与单文件
+    # hash-SPA 靶场（ui-spa-nav）自相矛盾——前置放宽为 html≥1+交互信号，SPA 形态
+    # 匹配由包装器做（缺视图 ID=诚实跳过，不硬跑出成片假失败）
+    Route("ui_navigation_routes", "UI 路由导航（B4·hash 导航/back/deep-link/404）",
+          [("min_files", ("html", 1)), ("flag", "has_interactive")],
+          {"image": "config:IMAGE_UI", "skill": "ui_navigation_routes"},
+          "navigation_assert", "low", 13),
+    Route("ui_storage_audit", "UI 存储敏感信息审计（C1·三存储全量读+敏感词表法）",
+          [("min_files", ("html", 1)), ("flag", "has_storage_write")],
+          {"image": "config:IMAGE_UI", "skill": "ui_storage_audit"},
+          "sensitive_scan", "low", 14),
+    Route("ui_listener_leak", "UI 监听器泄漏（C2·CDP getEventListeners 计数增量）",
+          [("min_files", ("html", 1)), ("flag", "has_interactive")],
+          {"image": "config:IMAGE_UI", "skill": "ui_listener_leak"},
+          "leak_increment", "low", 15),
     Route("db_assert", "数据库断言（db_assert·sidecar）",
           [("min_files", ("sql", 1))],
           {"image": "config:IMAGE_PY", "skill": "db_assert"}, "db_query", "low", 30),
@@ -224,6 +266,11 @@ _OBSERVATION = {
     "l4_acceptance": "human_review",             # GWT 清单辅助人工确认（非自动观察）
     "ui_static_dom": "dom",                      # DOM 可达性树
     "ui_interaction_idempotency": "dom",         # DOM 交互后状态
+    "ui_form_routes": "dom",                     # 表单提交后校验提示（B1）
+    "ui_network_routes": "dom",                  # 网络注入后页面反馈（B2）
+    "ui_navigation_routes": "dom",               # hash 导航后视图状态（B4）
+    "ui_storage_audit": "dom",                   # 三存储读回键值（C1）
+    "ui_listener_leak": "dom",                   # CDP 监听器计数（C2）
     "db_assert": "db",                           # 数据库查询结果
     "grpc_contract": "rpc",                      # gRPC 调用
     "cli_reference_diff": "cli",                 # 命令行执行输出（对参照版差分）
@@ -235,6 +282,28 @@ for _r in ROUTES:
         _r.observation = _OBSERVATION.get(_r.id, "")
 
 _BY_ID = {r.id: r for r in ROUTES}
+
+# 三包装配 §0.2（2026-12-03）：static_draft 可执行 UI/审计路线 → Skill 名映射。
+# analyze 用「任一路线 ID 在选中集」判 ui_routes 出口；static_draft 按此映射逐条
+# invoke 并聚合（rows 以路线 id 前缀落库防撞）。期 A 幂等路线并入同一聚合面。
+UI_ROUTE_SKILLS: dict[str, str] = {
+    "ui_interaction_idempotency": "ui_idempotency",
+    "ui_form_routes": "ui_form_routes",
+    "ui_network_routes": "ui_network_routes",
+    "ui_navigation_routes": "ui_navigation_routes",
+    "ui_storage_audit": "ui_storage_audit",
+    "ui_listener_leak": "ui_listener_leak",
+}
+UI_EXEC_ROUTE_IDS = list(UI_ROUTE_SKILLS)
+
+# 五件路线旗标门（route_plan 用；键=flags 字典键，值=(剔除理由里的环境变量名, 默认关理由前缀)）
+_UI_ROUTE_FLAGS = {
+    "ui_form_routes": "MTA_FORM_ROUTES",
+    "ui_network_routes": "MTA_NETWORK_ROUTES",
+    "ui_navigation_routes": "MTA_NAVIGATION_ROUTES",
+    "ui_storage_audit": "MTA_STORAGE_AUDIT",
+    "ui_listener_leak": "MTA_LISTENER_LEAK",
+}
 
 _COND_FN = {
     "lang_eq": lambda f, a: _c_lang_eq(f, a),
@@ -295,6 +364,16 @@ def route_plan(requirement: str, features: dict, language: str | None = None,
         if route.id == "snapshot_golden" and not flags.get("snapshot_route"):
             out.append({"route_id": route.id, "name": route.name, "selected": False,
                         "reason": "快照路线旗标关闭（MTA_SNAPSHOT_ROUTE 默认关）",
+                        "priority": route.priority, "oracle_type": route.oracle_type,
+                        "observation": route.observation, "cost": route.cost})
+            continue
+        # 三包装配 §0.2（2026-12-03）：五件 UI/审计路线旗标门（默认关=剔除且理由可审计，
+        # 照差分/快照样式；flags 键=MTA_ 环境变量名去前缀小写，analyze 按同键传 config 真值）
+        _ui_flag_key = (_UI_ROUTE_FLAGS[route.id].lower().replace("mta_", "")
+                        if route.id in _UI_ROUTE_FLAGS else "")
+        if _ui_flag_key and not flags.get(_ui_flag_key):
+            out.append({"route_id": route.id, "name": route.name, "selected": False,
+                        "reason": f"UI 路线旗标关闭（{_UI_ROUTE_FLAGS[route.id]} 默认关）",
                         "priority": route.priority, "oracle_type": route.oracle_type,
                         "observation": route.observation, "cost": route.cost})
             continue

@@ -437,6 +437,30 @@ def start_service_for_repair(runner, container, ws: Path, lang: str,
     return f"[provision·service] 服务启动失败（{label}）：{(why or '')[:150]}——如实留痕继续（fail-open）"
 
 
+def _aggregate_ui_results(route_results: list[tuple[str, dict]]) -> dict:
+    """三包装配 §0.2 聚合纯函数（2026-12-03，static_draft 用，抽出供单测）：
+    [(route_id, 该路线 skill 输出 JSON), ...] → 总计数+带路线前缀的 rows+分段消息。
+    nodeid 以路线 id 前缀区分防撞（多路线 rows 串行落库 round_no=1）；
+    单路线未产出不阻断其余路线（未产出原因进分段消息，诚实降级）。"""
+    tot = {"executed": 0, "passed": 0, "failed": 0}
+    rows: list[dict] = []
+    parts: list[str] = []
+    for rid, d in route_results:
+        if d.get("executed"):
+            tot["executed"] += d["executed"]
+            tot["passed"] += d.get("passed", 0)
+            tot["failed"] += d.get("failed", 0)
+            for r in d.get("rows", []):
+                r = dict(r)
+                r["nodeid"] = f"{rid}::{r.get('nodeid', '')}"
+                rows.append(r)
+            parts.append(f"{rid}={d['executed']}条（{d.get('passed', 0)}过/"
+                         f"{d.get('failed', 0)}败）")
+        else:
+            parts.append(f"{rid}=未产出（{str(d.get('reason', ''))[:80]}）")
+    return {**tot, "rows": rows, "parts": parts}
+
+
 def _tier_strategy(primary: str) -> str:
     """语言分级（analyze 用，Loop 抽出供单测）：full=容器执行链路；其余 static_only。
     typescript 升 Tier2（白包阶段1）；java 接线（白包阶段2）→ full；go 接线（白包阶段3）→ full。"""
@@ -1073,19 +1097,26 @@ def make_nodes(deps: GraphDeps) -> dict:
             # 表（每条候选路线的 选/不选+理由，可审计）；找到可用路线则标记 ui_routes 供
             # static_draft 节点走真实执行出口，未找到仍走静态草稿（旧行为不变）
             if getattr(config, "ROUTER_ENABLED", False):
-                from ..skills.routes import extract_route_features, route_plan
+                from ..skills.routes import (UI_EXEC_ROUTE_IDS, extract_route_features,
+                                             route_plan)
                 feats = extract_route_features(ws)
                 plan_map = route_plan(state.get("requirement", ""), feats,
                                       language=primary, conn=conn, task_id=tid,
                                       flags={"l2": config.L2_BLACKBOX_ENABLED,
                                              "l3": config.LEVELS_L3_ENABLED,
-                                             "l4": config.LEVELS_L4_ENABLED})
+                                             "l4": config.LEVELS_L4_ENABLED,
+                                             "form_routes": config.FORM_ROUTES_ENABLED,
+                                             "network_routes": config.NETWORK_ROUTES_ENABLED,
+                                             "navigation_routes": config.NAVIGATION_ROUTES_ENABLED,
+                                             "storage_audit": config.STORAGE_AUDIT_ENABLED,
+                                             "listener_leak": config.LISTENER_LEAK_ENABLED})
                 sel = plan_map["selected_ids"]
                 msg(state["session_id"], "assistant",
                     f"[router] 路线编排（期 A）：候选 {len(plan_map['routes'])} 条，"
                     f"通过前置 {len(sel)} 条 → {'、'.join(sel) or '无（仅静态兜底）'}"
                     f"；逐条理由已落 route_plan 表")
-                if "ui_interaction_idempotency" in sel:
+                # 三包装配 §0.2（2026-12-03）：幂等单路线门 → 任一可执行 UI/审计路线门
+                if any(r in sel for r in UI_EXEC_ROUTE_IDS):
                     return {**out, "static_only": True, "ui_routes": sel}
             msg(state["session_id"], "assistant",
                 f"[analyze] 主语言 {primary} 无容器执行链路 → 静态模式（Tier3 兜底）：确定性扫描 + "
@@ -2007,39 +2038,46 @@ def make_nodes(deps: GraphDeps) -> dict:
         set_status(conn, tid, "generating")   # 复用"生成"语义：生成的是设计草稿非可执行用例
         ws = Path(state["workspace"])
         # 多测试路线编排（期 A，MTA_ROUTER 默认关）：static_only 但路由器找到可执行
-        # 路线（如纯 HTML 的 UI 交互幂等）→ 走真实执行出口而非仅静态草稿
+        # 路线 → 走真实执行出口而非仅静态草稿。
+        # 三包装配 §0.2（2026-12-03）：幂等单路线 → 全部可执行 UI/审计路线逐条 invoke
+        # 聚合（rows 串行落库 round_no=1，nodeid 以路线 id 前缀防撞；单路线失败/未产出
+        # 不阻断其余路线，任一路线有失败 verdict=stop——失败原因进消息，诚实降级）
         ui_routes = state.get("ui_routes") or []
-        if "ui_interaction_idempotency" in ui_routes:
+        exec_hits = [r for r in ui_routes if r in UI_ROUTE_SKILLS]
+        if exec_hits:
             set_status(conn, tid, "generating")
-            from ..skills.ui_idempotency import run_idempotency
             from ..skills.llm_profile import effective_key
-            res = registry.invoke(tid, skills["ui_idempotency"], {
-                "workspace": str(ws), "api_key": effective_key()})
-            try:
-                _d = json.loads(res.output)
-            except (ValueError, AttributeError):
-                _d = {"reason": (res.error or "")[:200]}
-            if _d.get("executed"):
-                summary = {"drafts": 0, "executed": _d["executed"],
-                           "passed": _d.get("passed", 0), "failed": _d.get("failed", 0)}
+            from ..skills.routes import UI_ROUTE_SKILLS
+            route_results: list[tuple[str, dict]] = []
+            for rid in exec_hits:
+                res = registry.invoke(tid, skills[UI_ROUTE_SKILLS[rid]],
+                                      {"workspace": str(ws), "api_key": effective_key()})
+                try:
+                    route_results.append((rid, json.loads(res.output)))
+                except (ValueError, AttributeError):
+                    route_results.append((rid, {"reason": (res.error or "")[:200]}))
+            agg = _aggregate_ui_results(route_results)
+            if agg["executed"]:
+                summary = {"drafts": 0, "executed": agg["executed"],
+                           "passed": agg["passed"], "failed": agg["failed"]}
                 # 行级落库（统一 schema 最后一环）：origin 由 store 按 nodeid 匹配生成用例名
-                if _d.get("rows"):
+                if agg["rows"]:
                     from ..skills.case_results import store_case_results
-                    store_case_results(conn, tid, 1, _d["rows"])
+                    store_case_results(conn, tid, 1, agg["rows"])
                 msg(state["session_id"], "assistant",
-                    f"[router·ui-idempotency] 交互幂等用例真跑：{_d['executed']} 条 "
-                    f"（{_d.get('passed', 0)} 过/{_d.get('failed', 0)} 败）——"
-                    f"oracle=状态不变量，失败行已进 evaluate 契约")
+                    f"[router·ui-routes] UI/审计路线真跑聚合：{agg['executed']} 条 "
+                    f"（{agg['passed']} 过/{agg['failed']} 败）——{'；'.join(agg['parts'])}；"
+                    f"失败行已进 evaluate 契约")
                 conn.commit()
-                return {"done": True, "verdict": "pass" if not _d.get("failed") else "stop",
-                        "failure_kind": "product_defect" if _d.get("failed") else "static",
-                        "stop_reason": ("UI 交互幂等路线：发现重复提交缺陷（状态不变量被打破），"
-                                        "如实上报" if _d.get("failed") else
-                                        "UI 交互幂等路线：交互通过幂等不变量"),
+                return {"done": True, "verdict": "pass" if not agg["failed"] else "stop",
+                        "failure_kind": "product_defect" if agg["failed"] else "static",
+                        "stop_reason": ("UI/审计路线：发现缺陷（oracle 断言失败），如实上报"
+                                        if agg["failed"] else
+                                        f"UI/审计路线：{len(exec_hits)} 条路线通过各自不变量"),
                         "static_summary": summary,
-                        "last_stdout": _d.get("summary_text", "")}
+                        "last_stdout": "\n".join(agg["parts"])}
             msg(state["session_id"], "assistant",
-                f"[router·ui-idempotency] 交互幂等路线未产出：{_d.get('reason', '')[:150]}"
+                f"[router·ui-routes] 可执行路线均未产出：{'；'.join(agg['parts'])[:300]}"
                 f"→ 回退静态草稿（诚实降级）")
         from ..skills.llm_profile import effective_key
         api_key = effective_key()   # 显式无→按当前 profile 的 key_env 解析

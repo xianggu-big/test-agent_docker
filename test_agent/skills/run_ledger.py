@@ -106,6 +106,15 @@ def build_config_json(conn, image: str | None = None) -> str:
         "ui_idem_b3_enabled": bool(config.UI_IDEM_B3_ENABLED),
         "tool_b_enabled": bool(config.TOOL_B_ENABLED),
         "agent_loop_budget_enabled": bool(config.AGENT_LOOP_BUDGET_ENABLED),
+        # 三包验收批（2026-12-03，预注册卡 §3 冒烟核旗标的证据面）：期 A 路由器、
+        # LEVELS 接力、五件 UI/审计路线——新键只增不改，旧快照兼容（I0 先例）
+        "router_enabled": bool(config.ROUTER_ENABLED),
+        "levels_enabled": bool(config.LEVELS_ENABLED),
+        "form_routes_enabled": bool(config.FORM_ROUTES_ENABLED),
+        "network_routes_enabled": bool(config.NETWORK_ROUTES_ENABLED),
+        "navigation_routes_enabled": bool(config.NAVIGATION_ROUTES_ENABLED),
+        "storage_audit_enabled": bool(config.STORAGE_AUDIT_ENABLED),
+        "listener_leak_enabled": bool(config.LISTENER_LEAK_ENABLED),
     }
     if image:
         snapshot["image"] = image

@@ -1,0 +1,12 @@
+<!doctype html>
+<html lang="zh">
+<head><meta charset="utf-8"><title>评论预览（C3 静态规则检出标本）</title></head>
+<body>
+  <h1>评论预览</h1>
+  <div id="out"></div>
+  <script>
+    // C3 静态规则检出标本：innerHTML 赋值直取 location.hash（XSS 汇点线索）
+    document.getElementById('out').innerHTML = location.hash.slice(1);
+  </script>
+</body>
+</html>
