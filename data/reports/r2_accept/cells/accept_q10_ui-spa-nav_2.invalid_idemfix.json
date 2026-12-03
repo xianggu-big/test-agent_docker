@@ -1,0 +1,11 @@
+{
+  "key": "ui-spa-nav",
+  "idx": 2,
+  "tag": "q10",
+  "task_id": 3071,
+  "status": "failed",
+  "error": "UI/审计路线：发现缺陷（oracle 断言失败），如实上报",
+  "stop_reason": "",
+  "cost_yuan_est": 0.0093,
+  "duration_s": 30.1
+}

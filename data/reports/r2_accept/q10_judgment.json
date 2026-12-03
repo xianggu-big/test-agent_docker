@@ -1,0 +1,260 @@
+{
+  "tag": "q10",
+  "n_cells": 8,
+  "cells": [
+    {
+      "key": "ui-form-hub",
+      "idx": 1,
+      "task_id": 3067,
+      "status": "done",
+      "cost": 0.0093,
+      "classification": "pass",
+      "stop_reason": "UI/审计路线：6 条路线通过各自不变量",
+      "rows_n": 19,
+      "route_rows": {
+        "ui_interaction_idempotency": 1,
+        "ui_form_routes": 6,
+        "ui_network_routes": 8,
+        "ui_storage_audit": 2,
+        "ui_listener_leak": 2
+      },
+      "conc_rows": 0,
+      "markers": {
+        "db_combo": false,
+        "contract": false,
+        "xss_lines": 1
+      },
+      "flags_match": true
+    },
+    {
+      "key": "ui-form-hub",
+      "idx": 2,
+      "task_id": 3068,
+      "status": "done",
+      "cost": 0.0062,
+      "classification": "pass",
+      "stop_reason": "UI/审计路线：6 条路线通过各自不变量",
+      "rows_n": 19,
+      "route_rows": {
+        "ui_interaction_idempotency": 1,
+        "ui_form_routes": 6,
+        "ui_network_routes": 8,
+        "ui_storage_audit": 2,
+        "ui_listener_leak": 2
+      },
+      "conc_rows": 0,
+      "markers": {
+        "db_combo": false,
+        "contract": false,
+        "xss_lines": 1
+      },
+      "flags_match": true
+    },
+    {
+      "key": "ui-form-hub",
+      "idx": 3,
+      "task_id": 3069,
+      "status": "done",
+      "cost": 0.0108,
+      "classification": "pass",
+      "stop_reason": "UI/审计路线：6 条路线通过各自不变量",
+      "rows_n": 19,
+      "route_rows": {
+        "ui_interaction_idempotency": 1,
+        "ui_form_routes": 6,
+        "ui_network_routes": 8,
+        "ui_storage_audit": 2,
+        "ui_listener_leak": 2
+      },
+      "conc_rows": 0,
+      "markers": {
+        "db_combo": false,
+        "contract": false,
+        "xss_lines": 1
+      },
+      "flags_match": true
+    },
+    {
+      "key": "ui-idem-defect",
+      "idx": 1,
+      "task_id": 3078,
+      "status": "failed",
+      "cost": 0.007,
+      "classification": "expected_detection",
+      "stop_reason": "UI/审计路线：发现缺陷（oracle 断言失败），如实上报",
+      "rows_n": 6,
+      "route_rows": {
+        "ui_interaction_idempotency": 1,
+        "ui_network_routes": 4,
+        "ui_listener_leak": 1
+      },
+      "conc_rows": 0,
+      "markers": {
+        "db_combo": false,
+        "contract": false,
+        "xss_lines": 1
+      },
+      "flags_match": true
+    },
+    {
+      "key": "ui-idem-defect",
+      "idx": 2,
+      "task_id": 3079,
+      "status": "failed",
+      "cost": 0.0085,
+      "classification": "expected_detection",
+      "stop_reason": "UI/审计路线：发现缺陷（oracle 断言失败），如实上报",
+      "rows_n": 6,
+      "route_rows": {
+        "ui_interaction_idempotency": 1,
+        "ui_network_routes": 4,
+        "ui_listener_leak": 1
+      },
+      "conc_rows": 0,
+      "markers": {
+        "db_combo": false,
+        "contract": false,
+        "xss_lines": 1
+      },
+      "flags_match": true
+    },
+    {
+      "key": "ui-spa-nav",
+      "idx": 1,
+      "task_id": 3075,
+      "status": "done",
+      "cost": 0.0105,
+      "classification": "pass",
+      "stop_reason": "UI/审计路线：5 条路线通过各自不变量",
+      "rows_n": 12,
+      "route_rows": {
+        "ui_interaction_idempotency": 3,
+        "ui_network_routes": 4,
+        "ui_navigation_routes": 4,
+        "ui_listener_leak": 1
+      },
+      "conc_rows": 0,
+      "markers": {
+        "db_combo": false,
+        "contract": false,
+        "xss_lines": 4
+      },
+      "flags_match": true
+    },
+    {
+      "key": "ui-spa-nav",
+      "idx": 2,
+      "task_id": 3076,
+      "status": "done",
+      "cost": 0.009,
+      "classification": "pass",
+      "stop_reason": "UI/审计路线：5 条路线通过各自不变量",
+      "rows_n": 12,
+      "route_rows": {
+        "ui_interaction_idempotency": 3,
+        "ui_network_routes": 4,
+        "ui_navigation_routes": 4,
+        "ui_listener_leak": 1
+      },
+      "conc_rows": 0,
+      "markers": {
+        "db_combo": false,
+        "contract": false,
+        "xss_lines": 4
+      },
+      "flags_match": true
+    },
+    {
+      "key": "ui-spa-nav",
+      "idx": 3,
+      "task_id": 3077,
+      "status": "done",
+      "cost": 0.0093,
+      "classification": "pass",
+      "stop_reason": "UI/审计路线：5 条路线通过各自不变量",
+      "rows_n": 12,
+      "route_rows": {
+        "ui_interaction_idempotency": 3,
+        "ui_network_routes": 4,
+        "ui_navigation_routes": 4,
+        "ui_listener_leak": 1
+      },
+      "conc_rows": 0,
+      "markers": {
+        "db_combo": false,
+        "contract": false,
+        "xss_lines": 4
+      },
+      "flags_match": true
+    }
+  ],
+  "mechanisms": {
+    "b1_form": {
+      "gate": ">=2格",
+      "min_cells": 2,
+      "hit_cells": [
+        "ui-form-hub#1",
+        "ui-form-hub#2",
+        "ui-form-hub#3"
+      ],
+      "n": 3,
+      "pass": true,
+      "evidence": "rows nodeid 前缀 ui_form_routes::"
+    },
+    "b2_network": {
+      "gate": ">=2格",
+      "min_cells": 2,
+      "hit_cells": [
+        "ui-form-hub#1",
+        "ui-form-hub#2",
+        "ui-form-hub#3",
+        "ui-idem-defect#1",
+        "ui-idem-defect#2",
+        "ui-spa-nav#1",
+        "ui-spa-nav#2",
+        "ui-spa-nav#3"
+      ],
+      "n": 8,
+      "pass": true,
+      "evidence": "rows nodeid 前缀 ui_network_routes::"
+    },
+    "b4_navigation": {
+      "gate": ">=2格",
+      "min_cells": 2,
+      "hit_cells": [
+        "ui-spa-nav#1",
+        "ui-spa-nav#2",
+        "ui-spa-nav#3"
+      ],
+      "n": 3,
+      "pass": true,
+      "evidence": "rows nodeid 前缀 ui_navigation_routes::"
+    },
+    "idem": {
+      "gate": ">=2格",
+      "min_cells": 2,
+      "hit_cells": [
+        "ui-form-hub#1",
+        "ui-form-hub#2",
+        "ui-form-hub#3",
+        "ui-idem-defect#1",
+        "ui-idem-defect#2",
+        "ui-spa-nav#1",
+        "ui-spa-nav#2",
+        "ui-spa-nav#3"
+      ],
+      "n": 8,
+      "pass": true,
+      "evidence": "rows nodeid 前缀 ui_interaction_idempotency::"
+    }
+  },
+  "fp_cells": [],
+  "detections": [
+    "ui-idem-defect#1",
+    "ui-idem-defect#2"
+  ],
+  "disputes": [],
+  "illegal_cells": [],
+  "flags_mismatch_cells": [],
+  "overall": "PASS"
+}

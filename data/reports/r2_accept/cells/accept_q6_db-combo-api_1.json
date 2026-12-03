@@ -1,0 +1,11 @@
+{
+  "key": "db-combo-api",
+  "idx": 1,
+  "tag": "q6",
+  "task_id": 3055,
+  "status": "failed",
+  "error": "预期存疑待裁决：1 条保留失败的预期全部无需求依据（test_flash_sale_并发10请求不超=需求明示/需求不可溯）——降为争议待人工裁决，不计入 product_defect 组",
+  "stop_reason": "",
+  "cost_yuan_est": 0.0254,
+  "duration_s": 54.2
+}

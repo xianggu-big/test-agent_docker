@@ -1,0 +1,11 @@
+{
+  "key": "ui-idem-defect",
+  "idx": 1,
+  "tag": "q10",
+  "task_id": 3073,
+  "status": "failed",
+  "error": "UI/审计路线：发现缺陷（oracle 断言失败），如实上报",
+  "stop_reason": "",
+  "cost_yuan_est": 0.0064,
+  "duration_s": 24.1
+}

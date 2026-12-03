@@ -1,0 +1,199 @@
+{
+  "tag": "q14",
+  "n_cells": 6,
+  "cells": [
+    {
+      "key": "ui-form-hub",
+      "idx": 1,
+      "task_id": 3080,
+      "status": "done",
+      "cost": 0.0058,
+      "classification": "pass",
+      "stop_reason": "UI/审计路线：6 条路线通过各自不变量",
+      "rows_n": 19,
+      "route_rows": {
+        "ui_interaction_idempotency": 1,
+        "ui_form_routes": 6,
+        "ui_network_routes": 8,
+        "ui_storage_audit": 2,
+        "ui_listener_leak": 2
+      },
+      "conc_rows": 0,
+      "markers": {
+        "db_combo": false,
+        "contract": false,
+        "xss_lines": 1
+      },
+      "flags_match": true
+    },
+    {
+      "key": "ui-form-hub",
+      "idx": 2,
+      "task_id": 3081,
+      "status": "done",
+      "cost": 0.0063,
+      "classification": "pass",
+      "stop_reason": "UI/审计路线：6 条路线通过各自不变量",
+      "rows_n": 19,
+      "route_rows": {
+        "ui_interaction_idempotency": 1,
+        "ui_form_routes": 6,
+        "ui_network_routes": 8,
+        "ui_storage_audit": 2,
+        "ui_listener_leak": 2
+      },
+      "conc_rows": 0,
+      "markers": {
+        "db_combo": false,
+        "contract": false,
+        "xss_lines": 1
+      },
+      "flags_match": true
+    },
+    {
+      "key": "ui-form-hub",
+      "idx": 3,
+      "task_id": 3082,
+      "status": "done",
+      "cost": 0.0059,
+      "classification": "pass",
+      "stop_reason": "UI/审计路线：6 条路线通过各自不变量",
+      "rows_n": 19,
+      "route_rows": {
+        "ui_interaction_idempotency": 1,
+        "ui_form_routes": 6,
+        "ui_network_routes": 8,
+        "ui_storage_audit": 2,
+        "ui_listener_leak": 2
+      },
+      "conc_rows": 0,
+      "markers": {
+        "db_combo": false,
+        "contract": false,
+        "xss_lines": 1
+      },
+      "flags_match": true
+    },
+    {
+      "key": "ui-form-hub",
+      "idx": 4,
+      "task_id": 3083,
+      "status": "done",
+      "cost": 0.0095,
+      "classification": "pass",
+      "stop_reason": "UI/审计路线：6 条路线通过各自不变量",
+      "rows_n": 19,
+      "route_rows": {
+        "ui_interaction_idempotency": 1,
+        "ui_form_routes": 6,
+        "ui_network_routes": 8,
+        "ui_storage_audit": 2,
+        "ui_listener_leak": 2
+      },
+      "conc_rows": 0,
+      "markers": {
+        "db_combo": false,
+        "contract": false,
+        "xss_lines": 1
+      },
+      "flags_match": true
+    },
+    {
+      "key": "ui-spa-nav",
+      "idx": 1,
+      "task_id": 3084,
+      "status": "done",
+      "cost": 0.0067,
+      "classification": "pass",
+      "stop_reason": "UI/审计路线：5 条路线通过各自不变量",
+      "rows_n": 12,
+      "route_rows": {
+        "ui_interaction_idempotency": 3,
+        "ui_network_routes": 4,
+        "ui_navigation_routes": 4,
+        "ui_listener_leak": 1
+      },
+      "conc_rows": 0,
+      "markers": {
+        "db_combo": false,
+        "contract": false,
+        "xss_lines": 4
+      },
+      "flags_match": true
+    },
+    {
+      "key": "ui-spa-nav",
+      "idx": 2,
+      "task_id": 3085,
+      "status": "done",
+      "cost": 0.009,
+      "classification": "pass",
+      "stop_reason": "UI/审计路线：5 条路线通过各自不变量",
+      "rows_n": 12,
+      "route_rows": {
+        "ui_interaction_idempotency": 3,
+        "ui_network_routes": 4,
+        "ui_navigation_routes": 4,
+        "ui_listener_leak": 1
+      },
+      "conc_rows": 0,
+      "markers": {
+        "db_combo": false,
+        "contract": false,
+        "xss_lines": 4
+      },
+      "flags_match": true
+    }
+  ],
+  "mechanisms": {
+    "c1_storage": {
+      "gate": ">=2格",
+      "min_cells": 2,
+      "hit_cells": [
+        "ui-form-hub#1",
+        "ui-form-hub#2",
+        "ui-form-hub#3",
+        "ui-form-hub#4"
+      ],
+      "n": 4,
+      "pass": true,
+      "evidence": "rows nodeid 前缀 ui_storage_audit::"
+    },
+    "c2_listener": {
+      "gate": ">=2格",
+      "min_cells": 2,
+      "hit_cells": [
+        "ui-form-hub#1",
+        "ui-form-hub#2",
+        "ui-form-hub#3",
+        "ui-form-hub#4",
+        "ui-spa-nav#1",
+        "ui-spa-nav#2"
+      ],
+      "n": 6,
+      "pass": true,
+      "evidence": "rows nodeid 前缀 ui_listener_leak::"
+    },
+    "c3_static_xss": {
+      "gate": ">=2格",
+      "min_cells": 2,
+      "hit_cells": [
+        "ui-form-hub#1",
+        "ui-form-hub#2",
+        "ui-form-hub#3",
+        "ui-form-hub#4",
+        "ui-spa-nav#1",
+        "ui-spa-nav#2"
+      ],
+      "n": 6,
+      "pass": true,
+      "evidence": "workspace scan_workspace 含 XSS 汇点行"
+    }
+  },
+  "fp_cells": [],
+  "detections": [],
+  "disputes": [],
+  "illegal_cells": [],
+  "flags_mismatch_cells": [],
+  "overall": "PASS"
+}

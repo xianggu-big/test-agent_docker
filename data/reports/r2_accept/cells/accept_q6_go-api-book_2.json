@@ -1,0 +1,11 @@
+{
+  "key": "go-api-book",
+  "idx": 2,
+  "tag": "q6",
+  "task_id": 3062,
+  "status": "failed",
+  "error": "预期存疑待裁决：2 条保留失败的预期全部无需求依据（TestR1_DeleteBook_不存在ID_=文档/需求不可溯、TestR1_PostBooks_空Title_=惯例/需求不可溯）——降为争议待人工裁决，不计入 product_defect 组",
+  "stop_reason": "",
+  "cost_yuan_est": 0.0259,
+  "duration_s": 66.2
+}

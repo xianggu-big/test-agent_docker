@@ -1,0 +1,204 @@
+{
+  "tag": "q6",
+  "n_cells": 8,
+  "cells": [
+    {
+      "key": "db-combo-api",
+      "idx": 1,
+      "task_id": 3055,
+      "status": "failed",
+      "cost": 0.0254,
+      "classification": "dispute",
+      "stop_reason": "预期存疑待裁决：1 条保留失败的预期全部无需求依据（test_flash_sale_并发10请求不超=需求明示/需求不可溯）——降为争议待人工裁决，不计入 product_defect 组",
+      "rows_n": 23,
+      "route_rows": {},
+      "conc_rows": 2,
+      "markers": {
+        "db_combo": true,
+        "contract": true,
+        "xss_lines": 0
+      },
+      "flags_match": true
+    },
+    {
+      "key": "db-combo-api",
+      "idx": 2,
+      "task_id": 3056,
+      "status": "done",
+      "cost": 0.0233,
+      "classification": "pass",
+      "stop_reason": "达标（通过且覆盖率满足准出标准）",
+      "rows_n": 25,
+      "route_rows": {},
+      "conc_rows": 2,
+      "markers": {
+        "db_combo": true,
+        "contract": true,
+        "xss_lines": 0
+      },
+      "flags_match": true
+    },
+    {
+      "key": "db-combo-api",
+      "idx": 3,
+      "task_id": 3057,
+      "status": "done",
+      "cost": 0.0225,
+      "classification": "pass",
+      "stop_reason": "达标（通过且覆盖率满足准出标准）",
+      "rows_n": 25,
+      "route_rows": {},
+      "conc_rows": 2,
+      "markers": {
+        "db_combo": true,
+        "contract": true,
+        "xss_lines": 0
+      },
+      "flags_match": true
+    },
+    {
+      "key": "db-combo-api",
+      "idx": 4,
+      "task_id": 3058,
+      "status": "done",
+      "cost": 0.0377,
+      "classification": "pass",
+      "stop_reason": "达标（通过且覆盖率满足准出标准）",
+      "rows_n": 26,
+      "route_rows": {},
+      "conc_rows": 2,
+      "markers": {
+        "db_combo": true,
+        "contract": true,
+        "xss_lines": 0
+      },
+      "flags_match": true
+    },
+    {
+      "key": "db-combo-api",
+      "idx": 5,
+      "task_id": 3059,
+      "status": "done",
+      "cost": 0.0221,
+      "classification": "pass",
+      "stop_reason": "达标（通过且覆盖率满足准出标准）",
+      "rows_n": 24,
+      "route_rows": {},
+      "conc_rows": 2,
+      "markers": {
+        "db_combo": true,
+        "contract": true,
+        "xss_lines": 0
+      },
+      "flags_match": true
+    },
+    {
+      "key": "db-combo-api",
+      "idx": 6,
+      "task_id": 3060,
+      "status": "done",
+      "cost": 0.0236,
+      "classification": "pass",
+      "stop_reason": "达标（通过且覆盖率满足准出标准）",
+      "rows_n": 27,
+      "route_rows": {},
+      "conc_rows": 2,
+      "markers": {
+        "db_combo": true,
+        "contract": true,
+        "xss_lines": 0
+      },
+      "flags_match": true
+    },
+    {
+      "key": "go-api-book",
+      "idx": 1,
+      "task_id": 3061,
+      "status": "failed",
+      "cost": 0.0381,
+      "classification": "dispute",
+      "stop_reason": "预期存疑待裁决：6 条保留失败的预期全部无需求依据（TestR1_DeleteBook_不存在id_=文档/需求不可溯、TestR1_GetBookByID_等价类划分=惯例/需求不可溯、TestR1_GetBookByID_非数字id=惯例/需求不可溯、TestR1_PostBooks_空）——降为争议待人工裁决，不计入 product_defect 组",
+      "rows_n": 20,
+      "route_rows": {},
+      "conc_rows": 1,
+      "markers": {
+        "db_combo": false,
+        "contract": true,
+        "xss_lines": 0
+      },
+      "flags_match": true
+    },
+    {
+      "key": "go-api-book",
+      "idx": 2,
+      "task_id": 3062,
+      "status": "failed",
+      "cost": 0.0259,
+      "classification": "dispute",
+      "stop_reason": "预期存疑待裁决：2 条保留失败的预期全部无需求依据（TestR1_DeleteBook_不存在ID_=文档/需求不可溯、TestR1_PostBooks_空Title_=惯例/需求不可溯）——降为争议待人工裁决，不计入 product_defect 组",
+      "rows_n": 11,
+      "route_rows": {},
+      "conc_rows": 0,
+      "markers": {
+        "db_combo": false,
+        "contract": true,
+        "xss_lines": 0
+      },
+      "flags_match": true
+    }
+  ],
+  "mechanisms": {
+    "a1_db_combo": {
+      "gate": ">=3格",
+      "min_cells": 3,
+      "hit_cells": [
+        "db-combo-api#1",
+        "db-combo-api#2",
+        "db-combo-api#3",
+        "db-combo-api#4",
+        "db-combo-api#5",
+        "db-combo-api#6"
+      ],
+      "n": 6,
+      "pass": true,
+      "evidence": "workspace 标记 db 组合断言[落库]/[不落库]"
+    },
+    "a2_concurrency": {
+      "gate": ">=3格",
+      "min_cells": 3,
+      "hit_cells": [
+        "db-combo-api#1",
+        "db-combo-api#2",
+        "db-combo-api#3",
+        "db-combo-api#4",
+        "db-combo-api#5",
+        "db-combo-api#6",
+        "go-api-book#1"
+      ],
+      "n": 7,
+      "pass": true,
+      "evidence": "rows nodeid 含 并发编排"
+    },
+    "go_contract": {
+      "gate": "2/2格",
+      "min_cells": 2,
+      "hit_cells": [
+        "go-api-book#1",
+        "go-api-book#2"
+      ],
+      "n": 2,
+      "pass": true,
+      "evidence": "workspace test_api_r1.py 含 契约断言[接口契约] 且 rows>0"
+    }
+  },
+  "fp_cells": [],
+  "detections": [],
+  "disputes": [
+    "db-combo-api#1",
+    "go-api-book#1",
+    "go-api-book#2"
+  ],
+  "illegal_cells": [],
+  "flags_mismatch_cells": [],
+  "overall": "PASS"
+}
