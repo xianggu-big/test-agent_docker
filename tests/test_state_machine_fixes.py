@@ -104,6 +104,10 @@ def test_worker_failure_writes_back_task(tmp_path, monkeypatch):
         raise RuntimeError("锁前爆炸（模拟 SQLite busy/守卫前异常）")
 
     monkeypatch.setattr(builder, "run_task", boom)
+    # 本测试锁 run_task 路径的失败回写；LEVELS 2026-12-04 默认开会走接力分支
+    # （repo 校验先于 run_task，错误信息不同）——显式关回保原覆盖
+    from test_agent import config as _cfg
+    monkeypatch.setattr(_cfg, "LEVELS_ENABLED", False)
     w = QueueWorker()
     assert w._step() is True
     row = _task(tid)

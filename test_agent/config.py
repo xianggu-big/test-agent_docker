@@ -218,8 +218,9 @@ DEFECT_CLUSTERING_ENABLED = _flag("MTA_DEFECT_CLUSTER", False)
 LAYER_AWARE_ENABLED = _flag("MTA_LAYER_AWARE", False)
 
 # 多测试路线编排（期 A，2026-11-09）：确定性路由器按项目特征选路线（LLM 不得越过
-# 前置条件），route_plan 第 33 表落库每条候选的选/不选+理由；默认关=plan 行为逐字节不变
-ROUTER_ENABLED = _flag("MTA_ROUTER", False)
+# 前置条件），route_plan 第 33 表落库每条候选的选/不选+理由；2026-12-04 用户拍板翻默认开
+# （三包验收批 Q10/Q14 PASS：UI 路线只对 static_only 项目生效，full 主项目不进路由分支零影响）
+ROUTER_ENABLED = _flag("MTA_ROUTER", True)
 
 # 任务卡-D+（2026-11-10）：差分与快照两条新 oracle 路线。默认关=路线被 route_plan
 # 剔除（理由可审计）+执行函数闸拒绝，主链路行为逐字节不变
@@ -285,17 +286,17 @@ LOOP_ROUTER_HYP_GATE = {"vague_gte": 1,           # S3.vague_words ≥ 此值 �
 CONVENTION_EXEMPT_ENABLED = _flag("MTA_CONVENTION_EXEMPT", True)   # 件②（2026-12-02 拍板 A 默认开）：basis=惯例 的假设命中用例改标 expected_basis=惯例 → 审计/lane 自动进争议区
 BASIS_SCOPE_ENABLED = _flag("MTA_BASIS_SCOPE", True)   # R6 数字锚加端点限定：引用状态码的期望子句，码不在需求原文或资源与码所在需求行无交集 → 判不可溯（不看依据标签，根治在 oracle）。（2026-12-02 验收 PASS 后用户拍板翻默认开）
 EXPECT_ANCHOR_ENABLED = _flag("MTA_EXPECT_ANCHOR", False)  # Q0 预期族锚定（2026-12-02）：泛需求明示"非法输入/错误处理"短语族 → 子句引用 4xx 码视为族级已锚上（R6 码级/资源级判定之后的语义补层；跨资源否决不豁免）。默认关=验收批（go×5+corpus-001×5）PASS 后翻默认开待拍板
-DB_COMBO_ENABLED = _flag("MTA_DB_COMBO", False)        # A1 契约+db_assert 组合断言（总包 v3 2026-12-02）：sqlite 家族写操作用例自动注入"请求后查库"断言（落库/不落库；表名与 DB 路径源码静态提取，提取失败不注入=fail-open）。默认关=Q6 靶场验收批 PASS 后待拍板
+DB_COMBO_ENABLED = _flag("MTA_DB_COMBO", True)        # A1 契约+db_assert 组合断言（总包 v3 2026-12-02）：sqlite 家族写操作用例自动注入"请求后查库"断言（落库/不落库；表名与 DB 路径源码静态提取，提取失败不注入=fail-open）。默认开=2026-12-04 用户拍板翻默认开（三包验收批 PASS：Q6/Q10/Q14 误报 0、机制全触发；env=0 可单件关回）
 # A3 陷阱库（2026-12-03 用户拍板改回默认关）：上方 PITFALL_KB_ENABLED 旧位留给 import 顺序——
 # 三源区块在 _flag 定义之前，旗标只能在此声明后回填
 PITFALL_KB_ENABLED = _flag("MTA_PITFALL_KB", False)    # B源静态陷阱库，默认关（X9 消融 0.44 vs 默认 0.56 诚实负结果，2026-12-03 用户拍板从 516d8b2 改回默认关；保留 env=1 供实验/消融按需开，web 组黑盒可判定 hint 改写保留）
-UI_IDEM_B3_ENABLED = _flag("MTA_UI_IDEM_B3", False)    # B3 幂等路线增强（总包 v3 2026-12-02）：dblclick vs 两次独立 click 对照 + 连点 N 次 + 服务型页面串 db 后端核对（sqlite 家族复用 A1 db_combo 探测；静态页 file:// 如实不注入）。默认关=Q10 靶场验收批后待拍板
-CONCURRENCY_GEN_ENABLED = _flag("MTA_CONCURRENCY_GEN", False)  # A2 并发编排用例生成（总包 v3 2026-12-02）：ThreadPoolExecutor 同 payload N=8 并发，oracle=无5xx（普适）+一致性（2xx数==db新增行数）+唯一/上限（调用方显式声明不猜库存字段）。默认关=Q6 靶场验收批后待拍板
-FORM_ROUTES_ENABLED = _flag("MTA_FORM_ROUTES", False)     # B1 表单交互路线（总包 v3 2026-12-02）：HTML 静态提取 required/maxlength/pattern/type 约束→等价类校验场景模板（零 LLM），断言双通道=原生 validationMessage 或页面提示变化。默认关=Q10 靶场验收批后待拍板
-NETWORK_ROUTES_ENABLED = _flag("MTA_NETWORK_ROUTES", False)  # B2 网络条件注入路线（总包 v3 2026-12-02）：离线/route.abort/延迟/慢网连点四态场景模板（零 LLM），oracle=不崩(body在+零pageerror)+反馈面如实记录（弱 oracle 不硬断）。默认关=Q10 靶场验收批后待拍板
-STORAGE_AUDIT_ENABLED = _flag("MTA_STORAGE_AUDIT", False)    # C1 localStorage/token 敏感信息断言（总包 v3 2026-12-02）：静态层=存储写入面+高危键名线索扫描；动态层=Playwright 三存储全量读+敏感词表法（值脱敏不落原值）。默认关=Q14 靶场验收批后待拍板
-LISTENER_LEAK_ENABLED = _flag("MTA_LISTENER_LEAK", False)   # C2 监听器泄漏检测（总包 v3 2026-12-02）：Playwright CDP getEventListeners 对 window/document 计数，进出 N=5 次增量口径（三采样防抖，内建基线不计）。默认关=Q14 靶场验收批后待拍板
-NAVIGATION_ROUTES_ENABLED = _flag("MTA_NAVIGATION_ROUTES", False)  # B4 路由导航路线（总包 v3 2026-12-02）：hash 路由四场景模板（导航/back/deep-link/404），SPA 靶场 data/demo/ui-spa-nav；history.pushState 路由属靶场扩展面。默认关=Q10 靶场验收批后待拍板
+UI_IDEM_B3_ENABLED = _flag("MTA_UI_IDEM_B3", False)    # B3 幂等路线增强（总包 v3 2026-12-02）：dblclick vs 两次独立 click 对照 + 连点 N 次 + 服务型页面串 db 后端核对（sqlite 家族复用 A1 db_combo 探测；静态页 file:// 如实不注入）。默认开=2026-12-04 用户拍板翻默认开（三包验收批 PASS：Q6/Q10/Q14 误报 0、机制全触发；env=0 可单件关回）
+CONCURRENCY_GEN_ENABLED = _flag("MTA_CONCURRENCY_GEN", True)  # A2 并发编排用例生成（总包 v3 2026-12-02）：ThreadPoolExecutor 同 payload N=8 并发，oracle=无5xx（普适）+一致性（2xx数==db新增行数）+唯一/上限（调用方显式声明不猜库存字段）。默认开=2026-12-04 用户拍板翻默认开（三包验收批 PASS：Q6/Q10/Q14 误报 0、机制全触发；env=0 可单件关回）
+FORM_ROUTES_ENABLED = _flag("MTA_FORM_ROUTES", True)     # B1 表单交互路线（总包 v3 2026-12-02）：HTML 静态提取 required/maxlength/pattern/type 约束→等价类校验场景模板（零 LLM），断言双通道=原生 validationMessage 或页面提示变化。默认开=2026-12-04 用户拍板翻默认开（三包验收批 PASS：Q6/Q10/Q14 误报 0、机制全触发；env=0 可单件关回）
+NETWORK_ROUTES_ENABLED = _flag("MTA_NETWORK_ROUTES", True)  # B2 网络条件注入路线（总包 v3 2026-12-02）：离线/route.abort/延迟/慢网连点四态场景模板（零 LLM），oracle=不崩(body在+零pageerror)+反馈面如实记录（弱 oracle 不硬断）。默认开=2026-12-04 用户拍板翻默认开（三包验收批 PASS：Q6/Q10/Q14 误报 0、机制全触发；env=0 可单件关回）
+STORAGE_AUDIT_ENABLED = _flag("MTA_STORAGE_AUDIT", True)    # C1 localStorage/token 敏感信息断言（总包 v3 2026-12-02）：静态层=存储写入面+高危键名线索扫描；动态层=Playwright 三存储全量读+敏感词表法（值脱敏不落原值）。默认开=2026-12-04 用户拍板翻默认开（三包验收批 PASS：Q6/Q10/Q14 误报 0、机制全触发；env=0 可单件关回）
+LISTENER_LEAK_ENABLED = _flag("MTA_LISTENER_LEAK", True)   # C2 监听器泄漏检测（总包 v3 2026-12-02）：Playwright CDP getEventListeners 对 window/document 计数，进出 N=5 次增量口径（三采样防抖，内建基线不计）。默认开=2026-12-04 用户拍板翻默认开（三包验收批 PASS：Q6/Q10/Q14 误报 0、机制全触发；env=0 可单件关回）
+NAVIGATION_ROUTES_ENABLED = _flag("MTA_NAVIGATION_ROUTES", True)  # B4 路由导航路线（总包 v3 2026-12-02）：hash 路由四场景模板（导航/back/deep-link/404），SPA 靶场 data/demo/ui-spa-nav；history.pushState 路由属靶场扩展面。默认关=Q10 靶场验收批后待拍板
 # —— 阶段 3·件③ 工具乙档最小可运行版（2026-12-01 设计方案-阶段3 §4；默认关=能力菜单零新增） ——
 # 工作区内白名单工具：catalog.json 条目 kind=local-script、status∈(verified,active)、语言/applies
 # 匹配、任务内未禁用且已启用数<TOOL_B_MAX_PER_TASK 才入菜单（Capability id=tool_<id>，R0 observe）。
@@ -354,7 +355,7 @@ UNDERSTAND_ENABLED = _flag("MTA_UNDERSTAND", False)
 GEN_MAX_CASES = int(os.environ.get("MTA_GEN_MAX_CASES", "10") or 10)
 
 # —— 四级双轨 P1（L2 集成层，docs/四级双轨测试框架研究规划.md §3.2/§3.5/§11） ——
-LEVELS_ENABLED = _flag("MTA_LEVELS", False)  # D9 串行任务接力总开关：True=API 下发在 L1 后自动接力 L2 leg（2026-12-03 补 env 开关供 A1/A2 冒烟：原硬编码 False 行为逐字节不变）
+LEVELS_ENABLED = _flag("MTA_LEVELS", True)   # D9 串行任务接力总开关：True=API 下发在 L1 后自动接力 L2 leg（2026-12-04 用户拍板翻默认开=三包验收批 Q6 PASS：Go 契约轨 2/2 真执行+A1/A2 有消费点；L2 leg 只对 python/go 项目展开，js/java/php 无 L2 链不受影响；env=0 可关回）
 
 # —— E6 集成层消融三开关（S0，2026-10-31；默认 True=全轨，消融格 L2E1/L2E2/L2E3 逐个关） ——
 L2_BLACKBOX_ENABLED = True   # 黑盒轨：契约确定性用例+需求断言用例（False=只留白盒/顺序场景）

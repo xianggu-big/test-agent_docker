@@ -1,5 +1,5 @@
 # -*- coding: utf-8 -*-
-"""A1 契约+db_assert 组合断言（MTA_DB_COMBO 默认关）单测——必测清单卡 §三包A·A1。
+"""A1 契约+db_assert 组合断言（MTA_DB_COMBO 默认开 默认关）单测——必测清单卡 §三包A·A1。
 
 判据：写操作用例（POST happy/negative）自动注入 db 组合断言；表名/DB 路径源码静态
 提取失败 → 不注入（fail-open）；旗标关/参数 None → render_contract_module 逐字节
@@ -93,5 +93,5 @@ def test_生成的模块可编译():
     ast.parse(code)          # 语法合法（执行性由 Q6 靶场验收批真机验证）
 
 
-def test_旗标默认关():
-    assert config.DB_COMBO_ENABLED is False
+def test_旗标默认开():
+    assert config.DB_COMBO_ENABLED is True

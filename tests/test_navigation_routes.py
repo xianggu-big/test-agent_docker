@@ -1,5 +1,5 @@
 # -*- coding: utf-8 -*-
-"""B4 路由导航路线（MTA_NAVIGATION_ROUTES 默认关）单测——必测清单卡 §三包B·B4。"""
+"""B4 路由导航路线（MTA_NAVIGATION_ROUTES 默认开 默认关）单测——必测清单卡 §三包B·B4。"""
 import ast
 from pathlib import Path
 
@@ -9,8 +9,8 @@ from test_agent.skills.navigation_routes import NAV_VIEWS, render_navigation_scr
 SPA = Path(__file__).resolve().parent.parent / "data" / "demo" / "ui-spa-nav" / "index.html"
 
 
-def test_旗标默认关():
-    assert config.NAVIGATION_ROUTES_ENABLED is False
+def test_旗标默认开():
+    assert config.NAVIGATION_ROUTES_ENABLED is True
 
 
 def test_SPA靶场存在且四视图齐():

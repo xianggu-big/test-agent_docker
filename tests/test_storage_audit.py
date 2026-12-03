@@ -1,5 +1,5 @@
 # -*- coding: utf-8 -*-
-"""C1 localStorage/token 敏感信息断言（MTA_STORAGE_AUDIT 默认关）单测——必测清单卡 §三包C·C1。"""
+"""C1 localStorage/token 敏感信息断言（MTA_STORAGE_AUDIT 默认开 默认关）单测——必测清单卡 §三包C·C1。"""
 import ast
 
 from test_agent import config
@@ -7,8 +7,8 @@ from test_agent.skills.storage_audit import (
     render_storage_script, scan_storage_hazards)
 
 
-def test_旗标默认关():
-    assert config.STORAGE_AUDIT_ENABLED is False
+def test_旗标默认开():
+    assert config.STORAGE_AUDIT_ENABLED is True
 
 
 def test_静态扫描命中写入与高危键(tmp_path):

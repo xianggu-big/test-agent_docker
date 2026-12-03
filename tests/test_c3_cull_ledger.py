@@ -88,6 +88,9 @@ def test_step_survives_finish_write_failure(tmp_path, monkeypatch):
               (tid,))
     c.commit()
     monkeypatch.setattr("test_agent.graph.builder.run_task", lambda _tid: None)
+    # 本测试锁 run_task 路径的收尾写时序（第 2 次 get_conn=收尾）；LEVELS 2026-12-04
+    # 默认开走接力分支，get_conn 调用次数不同——显式关回保原覆盖
+    monkeypatch.setattr(config, "LEVELS_ENABLED", False)
     real = queue.get_conn
     calls = {"n": 0}
 

@@ -1,5 +1,5 @@
 # -*- coding: utf-8 -*-
-"""A2 并发编排用例生成（MTA_CONCURRENCY_GEN 默认关）单测——必测清单卡 §三包A·A2。
+"""A2 并发编排用例生成（MTA_CONCURRENCY_GEN 默认开 默认关）单测——必测清单卡 §三包A·A2。
 
 oracle 语义锁定：无 5xx（普适）/一致性（2xx 数==db 新增行数，普适正确不误报无约束
 端点）/唯一与上限（调用方显式声明，不猜库存字段）。B-B5 对象=db-combo-api /flash-sale
@@ -28,8 +28,8 @@ SPECS = [
 ]
 
 
-def test_旗标默认关():
-    assert config.CONCURRENCY_GEN_ENABLED is False
+def test_旗标默认开():
+    assert config.CONCURRENCY_GEN_ENABLED is True
 
 
 def test_渲染_三oracle齐():

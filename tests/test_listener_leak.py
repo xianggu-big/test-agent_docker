@@ -1,5 +1,5 @@
 # -*- coding: utf-8 -*-
-"""C2 监听器泄漏检测（MTA_LISTENER_LEAK 默认关）单测——必测清单卡 §三包C·C2。"""
+"""C2 监听器泄漏检测（MTA_LISTENER_LEAK 默认开 默认关）单测——必测清单卡 §三包C·C2。"""
 import ast
 
 from test_agent import config
@@ -7,8 +7,8 @@ from test_agent.skills.listener_leak import render_leak_script
 from test_agent.skills.network_routes import discover_pages
 
 
-def test_旗标默认关():
-    assert config.LISTENER_LEAK_ENABLED is False
+def test_旗标默认开():
+    assert config.LISTENER_LEAK_ENABLED is True
 
 
 def test_页面发现复用(tmp_path):

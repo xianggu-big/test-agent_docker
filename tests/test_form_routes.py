@@ -1,5 +1,5 @@
 # -*- coding: utf-8 -*-
-"""B1 表单交互路线（MTA_FORM_ROUTES 默认关）单测——必测清单卡 §三包B·B1。
+"""B1 表单交互路线（MTA_FORM_ROUTES 默认开 默认关）单测——必测清单卡 §三包B·B1。
 
 等价类模板四形态：必填缺失/长度越界/格式（email|url）/pattern 违背；无约束字段
 不生成（fail-open）；断言双通道（原生 validationMessage 或页面提示变化）。
@@ -20,8 +20,8 @@ def _write_fixture(tmp_path):
     return tmp_path
 
 
-def test_旗标默认关():
-    assert config.FORM_ROUTES_ENABLED is False
+def test_旗标默认开():
+    assert config.FORM_ROUTES_ENABLED is True
 
 
 def test_提取四形态(tmp_path):

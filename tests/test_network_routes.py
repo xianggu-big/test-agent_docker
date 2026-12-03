@@ -1,5 +1,5 @@
 # -*- coding: utf-8 -*-
-"""B2 网络条件注入路线（MTA_NETWORK_ROUTES 默认关）单测——必测清单卡 §三包B·B2。
+"""B2 网络条件注入路线（MTA_NETWORK_ROUTES 默认开 默认关）单测——必测清单卡 §三包B·B2。
 
 四态场景：离线/API 拦截/延迟/慢网连点；oracle=不崩（body 在+零 pageerror）+反馈面
 如实记录（弱 oracle 不硬断，模板内 or True 保不误报）。
@@ -10,8 +10,8 @@ from test_agent import config
 from test_agent.skills.network_routes import discover_pages, render_network_script
 
 
-def test_旗标默认关():
-    assert config.NETWORK_ROUTES_ENABLED is False
+def test_旗标默认开():
+    assert config.NETWORK_ROUTES_ENABLED is True
 
 
 def test_页面发现(tmp_path):

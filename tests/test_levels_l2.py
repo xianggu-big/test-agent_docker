@@ -126,10 +126,15 @@ def test_l2_extract_no_spec_degrades_honestly(tmp_db, tmp_path):
     assert n == 0
 
 
-def test_l2_gen_contract_tests_full_flow(tmp_db, tmp_path):
+def test_l2_gen_contract_tests_full_flow(tmp_db, tmp_path, monkeypatch):
     tid = _mk_task(tmp_db)
     (tmp_path / "app.py").write_text("from fastapi import FastAPI\napp = FastAPI()\n",
                                      encoding="utf-8")
+    # 本测试锁契约流计数；DB_COMBO/CONCURRENCY_GEN 2026-12-04 默认开会追加组合断言与
+    # 并发编排用例（改变用例数）——显式关回保原覆盖（拍板 A 同款纪律）
+    from test_agent import config
+    monkeypatch.setattr(config, "DB_COMBO_ENABLED", False)
+    monkeypatch.setattr(config, "CONCURRENCY_GEN_ENABLED", False)
     skills = build_l2_skills(_FakeRunner())
     # 走 args 直传（字段全）的端点路径：success_code/documented_codes 从 args 补
     endpoints = [{"method": "POST", "path": "/coupons", "operation_id": "create_coupon_coupons_post",
