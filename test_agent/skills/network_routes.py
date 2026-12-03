@@ -33,18 +33,59 @@ def render_network_script(pages: list[str], base_url: str, junit_path: str,
                           api_glob: str = "/api/**") -> str:
     """渲染容器内执行的 pytest+playwright 四态脚本（junit 权威）。
 
-    3064 冒烟实锤（2026-12-03）：file:// 静态页断网 reload 必得浏览器错误页
-    （无 body）——结构性误报不是产品缺陷。文件页语义改为「已加载页在断网/拦截/
-    延迟下必须保持稳定」（不 reload）；http 页保留原 reload 语义（数据面降级 UI）。"""
+    3064/3065 冒烟实锤（2026-12-03，容器真机复现）：file:// 语义两处结构性误报——
+    ①断网 reload 必得浏览器错误页（无 body）；②ctx.set_offline 对 file:// 上下文
+    直接杀页面（TargetClosed）。都不是产品缺陷。文件页语义改为：离线=路由级阻断
+    非 file 请求后加载（set_offline 只用于 http）；拦截/延迟不 reload（已加载页在
+    注入下保持稳定）。http 页保留原 reload 降级 UI 语义。"""
     b64 = base64.b64encode(json.dumps(pages, ensure_ascii=False).encode("utf-8")).decode()
     is_file = base_url.startswith("file://")
     reload_line = ("" if is_file
                    else '\n    page.reload(wait_until="domcontentloaded")')
-    offline_block = ("    # 文件页不 reload（3064 实锤：offline 下 file:// 重载必白屏="
-                     "结构性误报）——已加载页在断网下保持稳定即通过"
-                     if is_file else
-                     '    try:\n        page.reload(wait_until="domcontentloaded")\n'
-                     "    except Exception:\n        pass")
+    # 离线测试按 base_url 形态分两版（普通字符串拼接，进 f-string 前已成形）
+    if is_file:
+        offline_test = '''@pytest.mark.parametrize("page_name", PAGES)
+def test_offline(pw, page_name):
+    """文件页离线：路由级阻断非 file 请求（3065 实锤 set_offline 杀 file:// 页面）。"""
+    ctx = pw.new_context()
+    page = ctx.new_page()
+
+    def _block_remote(route):
+        if route.request.url.startswith("file://"):
+            return route.continue_()
+        return route.abort()
+
+    page.route("**/*", _block_remote)
+    page.goto(BASE_URL + "/" + page_name)
+    page.wait_for_timeout(300)
+    errors = []
+    page.on("pageerror", lambda e: errors.append(str(e)))
+    before = len(page.content())
+    after = len(page.content())
+    _robustness_assert(page, errors, before, after, "离线", page_name)
+    ctx.close()
+'''
+    else:
+        offline_test = '''@pytest.mark.parametrize("page_name", PAGES)
+def test_offline(pw, page_name):
+    """http 离线：断网后 reload，数据面应显降级 UI（reload 失败宽容）。"""
+    ctx = pw.new_context()
+    page = ctx.new_page()
+    page.goto(BASE_URL + "/" + page_name)
+    page.wait_for_timeout(150)
+    errors = []
+    page.on("pageerror", lambda e: errors.append(str(e)))
+    before = len(page.content())
+    ctx.set_offline(True)
+    try:
+        page.reload(wait_until="domcontentloaded")
+    except Exception:
+        pass
+    page.wait_for_timeout(300)
+    after = len(page.content())
+    _robustness_assert(page, errors, before, after, "离线", page_name)
+    ctx.close()
+'''
     return f'''# 网络条件注入（network_routes 渲染 B2；oracle=不崩+有反馈，弱 oracle 如实）
 import base64, json
 import pytest
@@ -71,22 +112,7 @@ def _robustness_assert(page, errors, before, after, scenario, page_name):
         f"{{scenario}} 无反馈面（如实记录，弱 oracle 不硬断）")
 
 
-@pytest.mark.parametrize("page_name", PAGES)
-def test_offline(pw, page_name):
-    ctx = pw.new_context()
-    page = ctx.new_page()
-    page.goto(f"{{BASE_URL}}/{{page_name}}")
-    page.wait_for_timeout(150)
-    errors = []
-    page.on("pageerror", lambda e: errors.append(str(e)))
-    before = len(page.content())
-    ctx.set_offline(True)
-{offline_block}
-    page.wait_for_timeout(300)
-    after = len(page.content())
-    ctx.close()
-    _robustness_assert(page, errors, before, after, "离线", page_name)
-
+{offline_test}
 
 @pytest.mark.parametrize("page_name", PAGES)
 def test_api_abort(pw, page_name):
@@ -101,8 +127,8 @@ def test_api_abort(pw, page_name):
 {reload_line}
     page.wait_for_timeout(400)
     after = len(page.content())
-    ctx.close()
     _robustness_assert(page, errors, before, after, "API 拦截", page_name)
+    ctx.close()
 
 
 @pytest.mark.parametrize("page_name", PAGES)
@@ -124,8 +150,8 @@ def test_api_delay(pw, page_name):
 {reload_line}
     page.wait_for_timeout(500)
     after = len(page.content())
-    ctx.close()
     _robustness_assert(page, errors, before, after, "慢网延迟", page_name)
+    ctx.close()
 
 
 @pytest.mark.parametrize("page_name", PAGES)
