@@ -210,3 +210,73 @@ def test_聚合纯函数_前缀防撞与失败不阻断():
     assert agg["executed"] == 2 and agg["passed"] == 1 and agg["failed"] == 1
     assert agg["rows"][0]["nodeid"] == "ui_form_routes::a::t1"
     assert any("未产出" in p for p in agg["parts"])
+
+
+# ---------- 5) 模块级聚合分发（3063 冒烟 UnboundLocalError 回归锁） ----------
+
+def test_UI聚合分发模块级_全链(tmp_path, monkeypatch):
+    """3063 冒烟实锤：分发原在 static_draft closure 里且 UI_ROUTE_SKILLS 先用后
+    import=UnboundLocalError（五件接线第一次真机就炸）——抽模块级后锁行为：
+    前缀 rows 落库 / 失败→stop / 全未产出→None 回退。"""
+    from test_agent import config
+    monkeypatch.setattr(config, "DATA_DIR", tmp_path)
+    monkeypatch.setattr(config, "DB_PATH", tmp_path / "t.db")
+    from test_agent.store import db
+    db.init_db()
+    conn = db.get_conn()
+    # store_case_results 有 task 外键——补最小 user/project/task 行
+    uid = conn.execute("INSERT INTO users(username,password_hash,role) "
+                       "VALUES('t','x','developer')").lastrowid
+    pid = conn.execute("INSERT INTO projects(user_id,repo_url,name) "
+                       "VALUES(?,'r','n')", (uid,)).lastrowid
+    conn.execute("INSERT INTO test_tasks(project_id,user_id,requirement_text,"
+                 "coverage_target,status,confirmed) VALUES(?,?,?,0.7,'done',1)",
+                 (pid, uid, "x"))
+    conn.commit()
+    from test_agent.graph.nodes import _ui_routes_static_draft
+    from test_agent.skills.registry import SkillResult
+
+    payload = json.dumps({"executed": 2, "passed": 1, "failed": 1,
+                          "rows": [{"nodeid": "a::t1", "name": "t1",
+                                    "status": "passed", "origin": "generated"},
+                                   {"nodeid": "a::t2", "name": "t2",
+                                    "status": "failed", "origin": "generated"}],
+                          "summary_text": "x"})
+
+    class _Reg:
+        def invoke(self, tid, skill, args):
+            return SkillResult(status="ok", output=payload)
+
+    skills = {k: object() for k in UI_ROUTE_SKILLS.values()}
+    msgs = []
+
+    def _msg(sid, role, content):
+        msgs.append(content)
+
+    res = _ui_routes_static_draft(1, list(UI_ROUTE_SKILLS), tmp_path, conn,
+                                  _Reg(), skills, _msg, 77)
+    assert res is not None and res["verdict"] == "stop"       # 1 败→stop 如实上报
+    assert "发现缺陷" in res["stop_reason"]
+    stored = [r[0] for r in conn.execute(
+        "SELECT nodeid FROM test_case_results WHERE task_id=1 ORDER BY id").fetchall()]
+    assert stored and all(s.split("::")[0] in UI_ROUTE_SKILLS for s in stored)  # 前缀防撞
+    assert any("真跑聚合" in m for m in msgs)
+
+
+def test_UI聚合分发_全未产出_回退None():
+    from test_agent.graph.nodes import _ui_routes_static_draft
+    from test_agent.skills.registry import SkillResult
+
+    class _Reg:
+        def invoke(self, tid, skill, args):
+            return SkillResult(status="ok", output=json.dumps({"reason": "无候选"}))
+
+    msgs = []
+
+    def _msg(sid, role, content):
+        msgs.append(content)
+
+    res = _ui_routes_static_draft(1, ["ui_form_routes"], ".", None, _Reg(),
+                                  {k: object() for k in UI_ROUTE_SKILLS},
+                                  _msg, 77)
+    assert res is None and any("未产出" in m for m in msgs)   # 回退静态草稿

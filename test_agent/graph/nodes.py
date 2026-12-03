@@ -461,6 +461,53 @@ def _aggregate_ui_results(route_results: list[tuple[str, dict]]) -> dict:
     return {**tot, "rows": rows, "parts": parts}
 
 
+def _ui_routes_static_draft(tid, ui_routes, ws, conn, registry, skills, msg,
+                            session_id) -> dict | None:
+    """三包装配 §0.2：可执行 UI/审计路线逐条 invoke 聚合（模块级=可单测）。
+
+    3063 冒烟实锤（2026-12-03 夜）：这段逻辑原写在 static_draft closure 里且
+    UI_ROUTE_SKILLS 先用后 import——函数内后置 import 使名字变局部，首用即
+    UnboundLocalError，五件接线第一次真机就炸。抽出来后 import 自成作用域。
+    全部路线未产出返回 None（调用方回退静态草稿）。"""
+    from ..skills.llm_profile import effective_key
+    from ..skills.routes import UI_ROUTE_SKILLS
+    exec_hits = [r for r in ui_routes if r in UI_ROUTE_SKILLS]
+    if not exec_hits:
+        return None
+    route_results: list[tuple[str, dict]] = []
+    for rid in exec_hits:
+        res = registry.invoke(tid, skills[UI_ROUTE_SKILLS[rid]],
+                              {"workspace": str(ws), "api_key": effective_key()})
+        try:
+            route_results.append((rid, json.loads(res.output)))
+        except (ValueError, AttributeError):
+            route_results.append((rid, {"reason": (res.error or "")[:200]}))
+    agg = _aggregate_ui_results(route_results)
+    if not agg["executed"]:
+        msg(session_id, "assistant",
+            f"[router·ui-routes] 可执行路线均未产出：{'；'.join(agg['parts'])[:300]}"
+            f"→ 回退静态草稿（诚实降级）")
+        return None
+    summary = {"drafts": 0, "executed": agg["executed"],
+               "passed": agg["passed"], "failed": agg["failed"]}
+    # 行级落库（统一 schema 最后一环）：origin 由 store 按 nodeid 匹配生成用例名
+    if agg["rows"]:
+        from ..skills.case_results import store_case_results
+        store_case_results(conn, tid, 1, agg["rows"])
+    msg(session_id, "assistant",
+        f"[router·ui-routes] UI/审计路线真跑聚合：{agg['executed']} 条 "
+        f"（{agg['passed']} 过/{agg['failed']} 败）——{'；'.join(agg['parts'])}；"
+        f"失败行已进 evaluate 契约")
+    conn.commit()
+    return {"done": True, "verdict": "pass" if not agg["failed"] else "stop",
+            "failure_kind": "product_defect" if agg["failed"] else "static",
+            "stop_reason": ("UI/审计路线：发现缺陷（oracle 断言失败），如实上报"
+                            if agg["failed"] else
+                            f"UI/审计路线：{len(exec_hits)} 条路线通过各自不变量"),
+            "static_summary": summary,
+            "last_stdout": "\n".join(agg["parts"])}
+
+
 def _tier_strategy(primary: str) -> str:
     """语言分级（analyze 用，Loop 抽出供单测）：full=容器执行链路；其余 static_only。
     typescript 升 Tier2（白包阶段1）；java 接线（白包阶段2）→ full；go 接线（白包阶段3）→ full。"""
@@ -2039,46 +2086,16 @@ def make_nodes(deps: GraphDeps) -> dict:
         ws = Path(state["workspace"])
         # 多测试路线编排（期 A，MTA_ROUTER 默认关）：static_only 但路由器找到可执行
         # 路线 → 走真实执行出口而非仅静态草稿。
-        # 三包装配 §0.2（2026-12-03）：幂等单路线 → 全部可执行 UI/审计路线逐条 invoke
-        # 聚合（rows 串行落库 round_no=1，nodeid 以路线 id 前缀防撞；单路线失败/未产出
-        # 不阻断其余路线，任一路线有失败 verdict=stop——失败原因进消息，诚实降级）
+        # 三包装配 §0.2（2026-12-03）：幂等单路线 → 全部可执行 UI/审计路线聚合分发
+        # （3063 冒烟实锤：closure 内先用后 import=UnboundLocalError——分发抽模块级
+        # _ui_routes_static_draft 可单测，此处只留门与回退）
         ui_routes = state.get("ui_routes") or []
-        exec_hits = [r for r in ui_routes if r in UI_ROUTE_SKILLS]
-        if exec_hits:
-            set_status(conn, tid, "generating")
-            from ..skills.llm_profile import effective_key
-            from ..skills.routes import UI_ROUTE_SKILLS
-            route_results: list[tuple[str, dict]] = []
-            for rid in exec_hits:
-                res = registry.invoke(tid, skills[UI_ROUTE_SKILLS[rid]],
-                                      {"workspace": str(ws), "api_key": effective_key()})
-                try:
-                    route_results.append((rid, json.loads(res.output)))
-                except (ValueError, AttributeError):
-                    route_results.append((rid, {"reason": (res.error or "")[:200]}))
-            agg = _aggregate_ui_results(route_results)
-            if agg["executed"]:
-                summary = {"drafts": 0, "executed": agg["executed"],
-                           "passed": agg["passed"], "failed": agg["failed"]}
-                # 行级落库（统一 schema 最后一环）：origin 由 store 按 nodeid 匹配生成用例名
-                if agg["rows"]:
-                    from ..skills.case_results import store_case_results
-                    store_case_results(conn, tid, 1, agg["rows"])
-                msg(state["session_id"], "assistant",
-                    f"[router·ui-routes] UI/审计路线真跑聚合：{agg['executed']} 条 "
-                    f"（{agg['passed']} 过/{agg['failed']} 败）——{'；'.join(agg['parts'])}；"
-                    f"失败行已进 evaluate 契约")
-                conn.commit()
-                return {"done": True, "verdict": "pass" if not agg["failed"] else "stop",
-                        "failure_kind": "product_defect" if agg["failed"] else "static",
-                        "stop_reason": ("UI/审计路线：发现缺陷（oracle 断言失败），如实上报"
-                                        if agg["failed"] else
-                                        f"UI/审计路线：{len(exec_hits)} 条路线通过各自不变量"),
-                        "static_summary": summary,
-                        "last_stdout": "\n".join(agg["parts"])}
-            msg(state["session_id"], "assistant",
-                f"[router·ui-routes] 可执行路线均未产出：{'；'.join(agg['parts'])[:300]}"
-                f"→ 回退静态草稿（诚实降级）")
+        from ..skills.routes import UI_ROUTE_SKILLS
+        if any(r in ui_routes for r in UI_ROUTE_SKILLS):
+            res = _ui_routes_static_draft(tid, ui_routes, ws, conn, registry, skills,
+                                          msg, state["session_id"])
+            if res is not None:
+                return res
         from ..skills.llm_profile import effective_key
         api_key = effective_key()   # 显式无→按当前 profile 的 key_env 解析
         summary: dict
