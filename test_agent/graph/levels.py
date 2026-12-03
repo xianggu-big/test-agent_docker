@@ -45,8 +45,23 @@ def _leg_update(conn, leg_id: int, **fields) -> None:
     conn.commit()
 
 
-def run_task_levels(task_id: int, levels: tuple[str, ...] = ("L1", "L2")) -> dict:
-    """串行接力入口：L1 原样跑完 → L2 接力 → L3 半自动（LEVELS_L3_ENABLED 门，默认关）。"""
+def levels_tuple() -> tuple[str, ...]:
+    """接力元组单一真源（2026-12-03 三包装配 §0.1）：L3 开带 L3；L3∧L4 都开才带 L4。
+    规则来源=run_task_levels 自身结构——L4 检查在 L3 分支之后，仅 L4 开时结构上不可达，
+    故不传（传了也不会跑，如实）。api/server._run_worker 与 store/queue 共用本函数。"""
+    lv = ["L1", "L2"]
+    if config.LEVELS_L3_ENABLED:
+        lv.append("L3")
+        if config.LEVELS_L4_ENABLED:
+            lv.append("L4")
+    return tuple(lv)
+
+
+def run_task_levels(task_id: int, levels: tuple[str, ...] | None = None) -> dict:
+    """串行接力入口：L1 原样跑完 → L2 接力 → L3 半自动（LEVELS_L3_ENABLED 门，默认关）。
+    levels 缺省=None 时按 levels_tuple() 取（跟随旗标）；显式传入则照传执行。"""
+    if levels is None:
+        levels = levels_tuple()
     init_db()
     conn = get_conn()
     try:

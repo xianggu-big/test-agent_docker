@@ -253,6 +253,14 @@ class QueueWorker:
                 if _ts and _ts["two_stage"] == 1:
                     from ..graph.builder import run_task_exec
                     run_task_exec(tid)
+                elif getattr(config, "LEVELS_ENABLED", False):
+                    # 2026-12-03 三包装配 §0.1：LEVELS 四级接力此前只在 api/server._run_worker
+                    # 里接线，而那个函数零调用者（生产 POST /run 走本 worker）→ 接力=死代码、
+                    # L2 契约轨生产不可达。这里补上真路径：单阶段 exec 在 LEVELS 开时走接力。
+                    # 元组规则照 levels.run_task_levels 结构：L3 开带 L3；L3∧L4 都开才带 L4
+                    # （L4 检查在 L3 分支之后，仅 L4 开时结构上不可达，不传）。
+                    from ..graph.levels import run_task_levels, levels_tuple
+                    run_task_levels(tid, levels=levels_tuple())
                 else:
                     from ..graph.builder import run_task
                     run_task(tid)

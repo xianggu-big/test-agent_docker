@@ -270,3 +270,79 @@ def test_e6_黑盒关_契约轨置空_顺序轨保留(tmp_db, monkeypatch):
     import inspect
     src = inspect.getsource(l2mod)
     assert "L2_BLACKBOX_ENABLED" in src
+
+
+# ---------- 2026-12-03 任务卡-三包装配 §0.1：LEVELS 接力在生产路径可达 ----------
+# 读码实锤：api/server.py _run_worker 是唯一调 run_task_levels 的地方但零调用者；生产 POST /run
+# 走 store/queue.py QueueWorker._step，对 exec 直接 run_task，从不看 LEVELS_ENABLED →
+# "LEVELS 四级接力=死代码"。上方 test_run_worker_dispatches_to_levels_when_enabled 锁的是那个
+# 死函数；本测试锁真路径：队列 worker 单阶段 exec 在 LEVELS 开时必须走接力，且 L4 开时进元组。
+
+def _queue_step_levels(tmp_path, monkeypatch, *, two_stage, levels_on, l3=False, l4=False):
+    """tmp 库 + 单任务 + exec 队列行 → QueueWorker._step() 一次；返回调用记录。"""
+    sub = tmp_path / ("q_%d" % len(list(tmp_path.iterdir())))
+    sub.mkdir()
+    monkeypatch.setattr(config, "DATA_DIR", sub)
+    monkeypatch.setattr(config, "DB_PATH", sub / "t.db")
+    from test_agent.store import db
+    db.init_db()
+    conn = db.get_conn()
+    uid = conn.execute("INSERT INTO users(username,password_hash,role) "
+                       "VALUES('u','x','developer')").lastrowid
+    pid = conn.execute("INSERT INTO projects(user_id,repo_url,name) VALUES(?,'r','n')",
+                       (uid,)).lastrowid
+    tid = conn.execute(
+        "INSERT INTO test_tasks(project_id,user_id,coverage_target,status,confirmed,"
+        "two_stage) VALUES(?,?,0.7,'queued',1,?)", (pid, uid, two_stage)).lastrowid
+    conn.execute("INSERT INTO exec_queue(task_id, kind, status) VALUES (?,'exec','queued')",
+                 (tid,))
+    conn.commit()
+    calls = []
+    from test_agent.graph import builder, levels as levels_mod
+    from test_agent.store import queue as qmod
+    monkeypatch.setattr(builder, "run_task", lambda t: calls.append(("task", t)))
+    monkeypatch.setattr(builder, "run_task_exec", lambda t: calls.append(("exec", t)))
+    monkeypatch.setattr(builder, "run_task_prep", lambda t: calls.append(("prep", t)))
+    monkeypatch.setattr(levels_mod, "run_task_levels",
+                        lambda t, levels=("L1", "L2"):
+                        calls.append(("levels", t, levels)) or {"L1": {}})
+    monkeypatch.setattr(qmod.QueueWorker, "_hybrid_review_after_prep",
+                        lambda self, t: None)
+    monkeypatch.setattr(config, "LEVELS_ENABLED", levels_on)
+    monkeypatch.setattr(config, "LEVELS_L3_ENABLED", l3)
+    monkeypatch.setattr(config, "LEVELS_L4_ENABLED", l4)
+    qmod.QueueWorker()._step()
+    conn.close()
+    return calls, tid
+
+
+def test_queue_step_single_stage_levels_on_dispatches_to_levels(tmp_path, monkeypatch):
+    """单阶段 exec + LEVELS 开 → 必须走 run_task_levels（修复前：直接 run_task，接力永不触发）。"""
+    calls, tid = _queue_step_levels(tmp_path, monkeypatch, two_stage=0, levels_on=True)
+    assert calls == [("levels", tid, ("L1", "L2"))], \
+        "LEVELS 开时单阶段 exec 必须接力 run_task_levels，而非绕过直接 run_task"
+
+
+def test_queue_step_levels_tuple_follows_l3_l4_flags(tmp_path, monkeypatch):
+    """接力元组跟随 L3/L4 旗标；L4 开时必须进元组（_run_worker 旧逻辑即便 L4 开也不传，一并修）。"""
+    # run_task_levels 结构：L4 检查在 L3 分支之后（levels.py:91），L4 结构上依赖 L3 先开——
+    # 故元组规则=L3 开带 L3；L3∧L4 都开才带 L4（仅 L4 开不传，传了也不会跑，如实）。
+    calls, _ = _queue_step_levels(tmp_path, monkeypatch, two_stage=0, levels_on=True, l4=True)
+    assert calls[0][2] == ("L1", "L2"), "仅 L4 开（L3 关）：L4 结构上不可达，元组止于 L2"
+    calls, _ = _queue_step_levels(tmp_path, monkeypatch, two_stage=0, levels_on=True,
+                                  l3=True, l4=True)
+    assert calls[0][2] == ("L1", "L2", "L3", "L4"), "L3+L4 全开：元组须含 L4（旧 _run_worker 漏传）"
+
+
+def test_queue_step_levels_off_keeps_run_task_unchanged(tmp_path, monkeypatch):
+    """默认关：行为逐字节不变——单阶段仍 run_task，两阶段仍 run_task_exec（向后兼容锁）。"""
+    calls, tid = _queue_step_levels(tmp_path, monkeypatch, two_stage=0, levels_on=False)
+    assert calls == [("task", tid)]
+    calls2, tid2 = _queue_step_levels(tmp_path, monkeypatch, two_stage=1, levels_on=False)
+    assert calls2 == [("exec", tid2)]
+
+
+def test_queue_step_two_stage_levels_on_still_uses_exec_graph(tmp_path, monkeypatch):
+    """两阶段任务有独立执行图（prep/exec 分离），LEVELS 接力只对单阶段生效——两阶段不被劫持。"""
+    calls, tid = _queue_step_levels(tmp_path, monkeypatch, two_stage=1, levels_on=True)
+    assert calls == [("exec", tid)], "两阶段 exec 走执行图，不受 LEVELS 影响"

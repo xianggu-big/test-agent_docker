@@ -389,11 +389,13 @@ def api_run(tid: int, user: dict = Depends(staff)):
 
 
 def _run_worker(tid: int) -> None:
+    """后台执行入口（兼容保留）。2026-12-03 三包装配 §0.1 起生产 POST /run 走 store/queue
+    的 QueueWorker（LEVELS 接力已在那里接线；本函数此前零调用者=死代码），转调同一套规则，
+    元组单一真源=levels.levels_tuple()。"""
     try:
         if config.LEVELS_ENABLED:      # D9 串行任务接力：L1 后自动接力 L2（默认关，向后兼容）
-            from ..graph.levels import run_task_levels
-            run_task_levels(tid, levels=("L1", "L2", "L3") if config.LEVELS_L3_ENABLED
-                            else ("L1", "L2"))
+            from ..graph.levels import run_task_levels, levels_tuple
+            run_task_levels(tid, levels=levels_tuple())
         else:
             run_task(tid)
     except Exception as e:  # run_task 已把失败落库，这里只防线程栈崩溃噪音
