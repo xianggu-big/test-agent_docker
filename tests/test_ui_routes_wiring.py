@@ -280,3 +280,29 @@ def test_UI聚合分发_全未产出_回退None():
                                   {k: object() for k in UI_ROUTE_SKILLS},
                                   _msg, 77)
     assert res is None and any("未产出" in m for m in msgs)   # 回退静态草稿
+
+
+def test_junit解析_skip分支_不计executed_防假通过(tmp_path):
+    """Q10 实锤回归锁：skip 此前落 else 记 PASSED=假通过（漏报方向同样不许）；
+    skipped 行如实落库且不计入 executed。"""
+    from test_agent.skills._ui_route_runner import run_ui_scripts
+    junit = ('<?xml version="1.0"?><testsuite tests="2" failures="0" skipped="1">'
+             '<testcase classname="t" name="a"><skipped message="首击未改变计数容器"/>'
+             '</testcase><testcase classname="t" name="b"></testcase></testsuite>')
+    out = run_ui_scripts({"workspace": str(tmp_path)}, 1, _FakeRunner(junit),
+                         [("t.py", "x")])
+    assert out["executed"] == 1 and out["passed"] == 1 and out["failed"] == 0
+    assert out["skipped"] == 1
+    skipped_rows = [r for r in out["rows"] if r["status"] == "skipped"]
+    assert skipped_rows and "首击" in skipped_rows[0]["message"]
+
+
+def test_幂等首击skip不fail_防导航键误报():
+    """Q10 实锤（3070）：spa-nav 导航键首击合法地不改变计数容器——硬 fail=结构性
+    误报；改诚实 skip（真缺陷标本首击确实追加，不受影响）。"""
+    from test_agent.skills.ui_idempotency import render_idem_script
+    cases = [{"name": "t", "page": "index.html",
+              "selector": {"spec": ["id", "navHome"], "label": ""},
+              "count_selector": "vList", "count_kind": "rows"}]
+    code = render_idem_script(cases, "file:///work", "/tmp/evid", "/tmp/j.xml")
+    assert "首击未改变计数容器" in code and "pytest.fail(" not in code

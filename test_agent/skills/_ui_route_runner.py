@@ -50,7 +50,7 @@ def run_ui_scripts(args: dict, task_id: int, runner, scripts: list[tuple[str, st
         container.remove(force=True)
     except Exception:  # noqa: BLE001 —— 回收失败不影响结果产出（留待重启清扫）
         pass
-    ok_lines, fail_lines, rows = [], [], []
+    ok_lines, fail_lines, lines_skipped, rows = [], [], [], []
     for junit in junit_parts:
         try:
             root = ET.fromstring(junit.strip())
@@ -69,16 +69,25 @@ def run_ui_scripts(args: dict, task_id: int, runner, scripts: list[tuple[str, st
                 fail_lines.append(f"ERROR {nodeid} - {msg_}")
                 rows.append({"nodeid": nodeid, "name": name, "status": "error",
                              "duration_ms": None, "message": msg_, "origin": "generated"})
+            elif tc.find("skipped") is not None:
+                # 2026-12-03 Q10：skip 分支——此前 skip 落 else 记 PASSED=假通过
+                # （漏报方向同样不许）；skipped 行如实落库且不计入 executed
+                msg_ = (tc.find("skipped").get("message") or "")[:200]
+                lines_skipped.append(f"SKIPPED {nodeid} - {msg_}")
+                rows.append({"nodeid": nodeid, "name": name, "status": "skipped",
+                             "duration_ms": None, "message": msg_, "origin": "generated"})
             else:
                 ok_lines.append(f"PASSED {nodeid}")
                 rows.append({"nodeid": nodeid, "name": name, "status": "passed",
                              "duration_ms": None, "message": "", "origin": "generated"})
     lines = ["=========================== short test summary info ==========================="]
-    lines.extend(fail_lines + ok_lines)
+    lines.extend(fail_lines + lines_skipped + ok_lines)
     passed, failed = len(ok_lines), len(fail_lines)
+    skipped = len(lines_skipped)
     lines.append(f"=========================== {passed} passed, {failed} failed, "
-                 f"0 skipped ===========================")
-    out = {"executed": passed + failed, "passed": passed, "failed": failed,
+                 f"{skipped} skipped ===========================")
+    out = {"executed": passed + failed,      # skipped 不计 executed（活性条款口径）
+           "passed": passed, "failed": failed, "skipped": skipped,
            "rows": rows, "summary_text": "\n".join(lines)}
     if not junit_parts:
         out["executed"] = 0
