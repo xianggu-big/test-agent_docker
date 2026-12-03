@@ -152,7 +152,9 @@ def load_cell(tid: int) -> dict:
 
 def judge_batch(tag: str) -> dict:
     spec = BATCH_SPEC[tag]
-    cell_files = sorted(CELLS.glob(f"accept_{tag}_*.json"))
+    # 只吃有效格存档（*.invalid_*.json = 平台修复后的作废留痕，不进判读）
+    cell_files = sorted(f for f in CELLS.glob(f"accept_{tag}_*.json")
+                        if ".invalid" not in f.name)
     cells = []
     for f in cell_files:
         rec = json.loads(f.read_text(encoding="utf-8"))
