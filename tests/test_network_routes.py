@@ -37,3 +37,15 @@ def test_api_glob参数化():
     code = render_network_script(["i.html"], "file:///work", "/j.xml",
                                  api_glob="http://127.0.0.1:9000/api/**")
     assert '"http://127.0.0.1:9000/api/**"' in code
+
+
+def test_file页不reload_http页保留reload语义(tmp_path):
+    """3064 冒烟实锤回归锁：file:// 静态页断网 reload 必得浏览器错误页（无 body）=
+    结构性误报——文件页渲染不 reload（已加载页稳定即过），http 页保留 reload 语义。"""
+    import ast
+    cf = render_network_script(["a.html"], "file:///work", "/tmp/x.xml")
+    ch = render_network_script(["a.html"], "http://127.0.0.1:9000", "/tmp/x.xml")
+    ast.parse(cf)                       # 文件版（空 reload 行）语法合法
+    ast.parse(ch)
+    assert "page.reload" not in cf
+    assert "page.reload" in ch

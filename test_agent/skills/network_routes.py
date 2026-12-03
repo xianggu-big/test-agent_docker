@@ -31,8 +31,20 @@ def discover_pages(ws: str | Path, max_pages: int = 2) -> list[str]:
 
 def render_network_script(pages: list[str], base_url: str, junit_path: str,
                           api_glob: str = "/api/**") -> str:
-    """渲染容器内执行的 pytest+playwright 四态脚本（junit 权威）。"""
+    """渲染容器内执行的 pytest+playwright 四态脚本（junit 权威）。
+
+    3064 冒烟实锤（2026-12-03）：file:// 静态页断网 reload 必得浏览器错误页
+    （无 body）——结构性误报不是产品缺陷。文件页语义改为「已加载页在断网/拦截/
+    延迟下必须保持稳定」（不 reload）；http 页保留原 reload 语义（数据面降级 UI）。"""
     b64 = base64.b64encode(json.dumps(pages, ensure_ascii=False).encode("utf-8")).decode()
+    is_file = base_url.startswith("file://")
+    reload_line = ("" if is_file
+                   else '\n    page.reload(wait_until="domcontentloaded")')
+    offline_block = ("    # 文件页不 reload（3064 实锤：offline 下 file:// 重载必白屏="
+                     "结构性误报）——已加载页在断网下保持稳定即通过"
+                     if is_file else
+                     '    try:\n        page.reload(wait_until="domcontentloaded")\n'
+                     "    except Exception:\n        pass")
     return f'''# 网络条件注入（network_routes 渲染 B2；oracle=不崩+有反馈，弱 oracle 如实）
 import base64, json
 import pytest
@@ -69,10 +81,7 @@ def test_offline(pw, page_name):
     page.on("pageerror", lambda e: errors.append(str(e)))
     before = len(page.content())
     ctx.set_offline(True)
-    try:
-        page.reload(wait_until="domcontentloaded")
-    except Exception:
-        pass
+{offline_block}
     page.wait_for_timeout(300)
     after = len(page.content())
     ctx.close()
@@ -89,7 +98,7 @@ def test_api_abort(pw, page_name):
     errors = []
     page.on("pageerror", lambda e: errors.append(str(e)))
     before = len(page.content())
-    page.reload(wait_until="domcontentloaded")
+{reload_line}
     page.wait_for_timeout(400)
     after = len(page.content())
     ctx.close()
@@ -112,7 +121,7 @@ def test_api_delay(pw, page_name):
     errors = []
     page.on("pageerror", lambda e: errors.append(str(e)))
     before = len(page.content())
-    page.reload(wait_until="domcontentloaded")
+{reload_line}
     page.wait_for_timeout(500)
     after = len(page.content())
     ctx.close()
