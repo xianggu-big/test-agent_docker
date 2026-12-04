@@ -316,7 +316,10 @@ CREATE TABLE IF NOT EXISTS interface_endpoints (
   source          TEXT NOT NULL DEFAULT 'spec'
                   -- 2026-11-15 扩：go_route/go_swag 提取来源（11-11/12 接入时漏扩
                   -- CHECK→落库 IntegrityError→Go L2 诚实降级 no_spec，矩阵最后一格被卡）
-                  CHECK (source IN ('spec','ast','llm','go_route','go_swag')),
+                  -- 2026-12-04 再扩：java_route/js_route/php_route/py_route 源码路由四档
+                  --（同型第二次踩：枚举不扩=新语言 L2 腿被 CHECK 挡成"无端点提取路径"）
+                  CHECK (source IN ('spec','ast','llm','go_route','go_swag',
+                                    'java_route','js_route','php_route','py_route')),
   created_at      TEXT NOT NULL DEFAULT (datetime('now')),
   UNIQUE (task_id, method, path)
 );

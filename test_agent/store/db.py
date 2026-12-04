@@ -151,11 +151,15 @@ def _rebuild_test_tasks(conn: sqlite3.Connection) -> None:
 
 
 def _endpoints_source_check_outdated(conn: sqlite3.Connection) -> bool:
-    """老库 interface_endpoints 的 CHECK 枚举缺 go_route/go_swag（2026-11-11/12 接入
-    Go 提取来源时漏扩——落库 IntegrityError→Go L2 诚实降级 no_spec，矩阵最后一格被卡）。"""
+    """老库 interface_endpoints 的 CHECK 枚举缺新提取来源即重建。
+
+    两次同型事故：2026-11-11/12 接 Go 提取时漏扩（缺 go_route/go_swag）→落库
+    IntegrityError→Go L2 诚实降级 no_spec；2026-12-04 接 JAVA/JS/PHP/无文档 FastAPI
+    四档时又漏（缺 java_route/js_route/php_route/py_route）→js 首格 L2 假 no_spec。
+    判据取当前 schema 的最新枚举值（js_route 为 12-04 档最后的代表），缺则重建。"""
     row = conn.execute(
         "SELECT sql FROM sqlite_master WHERE type='table' AND name='interface_endpoints'").fetchone()
-    return bool(row) and "go_route" not in (row["sql"] or "")
+    return bool(row) and "js_route" not in (row["sql"] or "")
 
 
 def _rebuild_table_check(conn: sqlite3.Connection, table: str, tmp_prefix: str) -> None:
