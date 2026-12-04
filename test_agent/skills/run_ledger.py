@@ -115,6 +115,8 @@ def build_config_json(conn, image: str | None = None) -> str:
         "navigation_routes_enabled": bool(config.NAVIGATION_ROUTES_ENABLED),
         "storage_audit_enabled": bool(config.STORAGE_AUDIT_ENABLED),
         "listener_leak_enabled": bool(config.LISTENER_LEAK_ENABLED),
+        # 全语言接口测试补测批（2026-12-04）：L2 源码路由提取旗标——同样只增不改
+        "route_extract_v2_enabled": bool(config.ROUTE_EXTRACT_V2_ENABLED),
     }
     if image:
         snapshot["image"] = image
