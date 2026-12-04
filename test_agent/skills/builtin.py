@@ -76,10 +76,14 @@ def _ts_tooling_needed(runner, container) -> bool:
                            timeout_s=30)
     if not (has_ts.ok and has_ts.stdout.strip()):
         return False
-    has_tsjest = runner.exec_in(container, ["sh", "-c",
-                                            "test -d /work/node_modules/ts-jest"],
-                                timeout_s=15)
-    return not has_tsjest.ok
+    # ts-jest 与 @types/node 都要在本地——镜像全局只装 ts-jest/jest/typescript/@types/jest，
+    # 不含 @types/node：用例 import 'http'/'stream' 时 tsc 报 TS2307（2026-12-04 ts-api-book
+    # 首格实锤：全局 ts-jest 存在→本判定跳过补装→L1 三轮全挂在 Cannot find module 'http'）。
+    probe = runner.exec_in(container, ["sh", "-c",
+                                       "test -d /work/node_modules/ts-jest "
+                                       "&& test -d /work/node_modules/@types/node"],
+                           timeout_s=15)
+    return not probe.ok
 
 
 _TS_TOOLING_CMD = ["npm", "install", "--no-save", "--ignore-scripts", "--no-audit",

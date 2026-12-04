@@ -220,11 +220,16 @@ def collect_gate_cmd(lang: str, fname: str) -> list[str]:
         # 2026-11-17 multi60 实锤（1352 nestjs）：被测项目源码用装饰器（@Injectable）
         # 而闸命令未开 experimentalDecorators → TS1206 被测源码连坐整案废案。
         # 补装饰器两选项（nestjs/类框架项目的编译前提）。
+        # 2026-12-04 ts-api-book 实锤：--types jest 只自动加载 jest、--typeRoots 只指全局，
+        # 生成用例 import 'http'/'stream' 恒 TS2307（@types/node 的 declare module 只有
+        # 被纳入程序才生效）。补 node 类型 + 本地 typeRoots（install_deps 已保证本地有
+        # @types/node；两目录并列，缺一个不致命——存在即用）。
         return ["tsc", "--noEmit", "--skipLibCheck", "--esModuleInterop", "--module",
                 "commonjs", "--target", "es2022", "--lib", "es2022,dom",
                 "--experimentalDecorators", "--emitDecoratorMetadata",
                 "--moduleResolution", "node",
-                "--types", "jest", "--typeRoots", "/usr/local/lib/node_modules/@types",
+                "--types", "jest,node",
+                "--typeRoots", "/usr/local/lib/node_modules/@types,/work/node_modules/@types",
                 fname]
     if lang == "javascript":
         return ["node", "--check", fname]

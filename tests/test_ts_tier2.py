@@ -49,6 +49,18 @@ def test_collect_gate_cmd_ts_uses_tsc():
     assert py_cmd[:2] == ["pytest", "--collect-only"]
 
 
+def test_collect_gate_cmd_ts_includes_node_types_and_local_root():
+    """2026-12-04 ts-api-book 实锤：--types jest + 全局 typeRoots 会让 import 'http'
+    恒 TS2307。node 类型必须纳入、本地 @types 目录必须在搜索路径里。"""
+    from test_agent.skills.gen_tests import collect_gate_cmd
+    cmd = collect_gate_cmd("typescript", "test_gen_r1.test.ts")
+    types = cmd[cmd.index("--types") + 1]
+    roots = cmd[cmd.index("--typeRoots") + 1]
+    assert "node" in types.split(",")
+    assert "/usr/local/lib/node_modules/@types" in roots.split(",")
+    assert "/work/node_modules/@types" in roots.split(",")
+
+
 def test_sut_manifest_excludes_test_ts():
     from test_agent.skills.gen_tests import _sut_manifest
     out = _sut_manifest([("src/calc.ts", "export function add(a: number, b: number) { return a + b; }"),

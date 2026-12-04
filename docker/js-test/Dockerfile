@@ -44,7 +44,9 @@ RUN apt-get update \
  && python3 --version && pip --version && python3 -m pytest --version
 
 # 变异轨（任务卡-F 阶段 1 #7，2026-11-12）：StrykerJS 钉版本（§6 坑预判 1 防漂移）
-RUN npm install -g --no-audit --no-fund jest@29 ts-jest@29 typescript@5 @types/jest@29 \
+# @types/node@20（2026-12-04 补）：tsc 解析 import 'http'/'stream' 需要它；缺它时 TS 项目
+# 的生成用例一律 TS2307（ts-api-book 首格实锤）。_ts_tooling_needed 也已改为本地缺则补装。
+RUN npm install -g --no-audit --no-fund jest@29 ts-jest@29 typescript@5 @types/jest@29 @types/node@20 \
  && npm install -g --no-audit --no-fund @stryker-mutator/core@8.6.0 @stryker-mutator/jest-runner@8.6.0 \
 # ts-jest 嵌套依赖提升（2026-11-18 multi60 1660/1655 实锤：全局 ts-jest require('jest-util')
 # 解析不到——jest-util/jest-config 嵌套在 jest 包的 node_modules 里，Node 从 ts-jest 目录
