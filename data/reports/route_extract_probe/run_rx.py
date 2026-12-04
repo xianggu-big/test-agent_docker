@@ -111,22 +111,33 @@ def cost_of_task(tid: int) -> float:
 
 
 def l2_evidence(tid: int) -> dict:
-    """L2 腿结论 + [L2·…] 消息 + 账本旗标快照（L2 结论不进任务级，只能从这里读）。"""
+    """L2 腿结论 + [L2·…] 消息 + 账本旗标快照（L2 结论不进任务级，只能从这里读）。
+
+    注意：L2 腿在**自己的会话**里写消息（run_l2_task 新开会话）——只查 L1 的 session_id
+    会拿到 0 条（本驱动器首跑实锤）。故按任务的全部会话聚合。
+    """
     conn = sqlite3.connect(f"file:{PROD_DB.as_posix()}?mode=ro", uri=True)
     try:
         leg = conn.execute(
             "SELECT strategy,status,verdict,stop_reason,summary,started_at,finished_at "
             "FROM test_levels WHERE task_id=? AND level='L2'", (tid,)).fetchone()
-        run = conn.execute("SELECT session_id,config_json FROM agent_runs WHERE task_id=? "
-                           "ORDER BY id DESC LIMIT 1", (tid,)).fetchone()
+        runs = conn.execute("SELECT session_id,config_json FROM agent_runs WHERE task_id=? "
+                            "ORDER BY id", (tid,)).fetchall()
         msgs: list[str] = []
-        if run and run[0]:
-            msgs = [r[0] for r in conn.execute(
-                "SELECT content FROM agent_messages WHERE session_id=? AND content LIKE '[L2·%' "
-                "ORDER BY seq", (run[0],))]
+        if leg and leg[5]:
+            # L2 腿在自己的会话里写消息（agent_runs 不记那条会话，trace_from 又存的是别处
+            # 的旧 id）——改按腿级时间窗取 [L2·…] 前缀消息；本驱动器单格串行，不串任务。
+            if leg[6]:
+                msgs = [r[0] for r in conn.execute(
+                    "SELECT content FROM agent_messages WHERE content LIKE '[L2·%' "
+                    "AND created_at >= ? AND created_at <= ? ORDER BY id", (leg[5], leg[6]))]
+            else:
+                msgs = [r[0] for r in conn.execute(
+                    "SELECT content FROM agent_messages WHERE content LIKE '[L2·%' "
+                    "AND created_at >= ? ORDER BY id", (leg[5],))]
     finally:
         conn.close()
-    flags = json.loads(run[1]).get("flags") if run and run[1] else None
+    flags = json.loads(runs[-1][1]).get("flags") if runs and runs[-1][1] else None
     out = {"l2_messages": msgs, "ledger_flags": flags,
            "l2_leg": dict(zip(("strategy", "status", "verdict", "stop_reason", "summary",
                                "started_at", "finished_at"), leg)) if leg else None}
@@ -167,25 +178,45 @@ def run_cell(lang: str, idx: int, timeout: int, dev: str, caller: str) -> dict:
     while time.time() - t0 < timeout:
         row = api("GET", f"/api/tasks/{tid}", dev)
         if row.get("status") in terminal:
-            # L2 腿在 L1 定稿后由 levels 接力写入；给落库一个宽限
-            time.sleep(3)
             break
         time.sleep(6)
-    ev = l2_evidence(tid)
-    rec = {"lang": lang, "idx": idx, "task_id": tid, "status": row.get("status"),
-           "error": (row.get("error") or "")[:200],
-           "cost_yuan_est": cost_of_task(tid), "duration_s": round(time.time() - t0, 1),
-           **ev, "judge": judge(lang, ev)}
+    ev = wait_l2(tid, budget=240)     # L2 在 L1 终态后才接力：等腿级终态再取证
+    rec = build_record(lang, idx, tid, row, t0, ev)
     CELLS.mkdir(parents=True, exist_ok=True)
     (CELLS / f"rx_{lang}_{idx}.json").write_text(
         json.dumps(rec, ensure_ascii=False, indent=2), encoding="utf-8")
-    j = rec["judge"]
-    print(f"[cell] {lang}#{idx} tid={tid} status={rec['status']} cost≈¥{rec['cost_yuan_est']} "
-          f"{rec['duration_s']}s | J1={j['J1_found_endpoints']} J2={j['J2_service_ready']} "
-          f"J3={j['J3_tests_ran']} | eps={j['endpoints_total']} passed={j['passed']} "
-          f"failed={j['failed']} | leg={ev['l2_leg'] and (ev['l2_leg']['status'] + '/' + ev['l2_leg']['verdict'])}",
-          flush=True)
+    report(rec)
     return rec
+
+
+def wait_l2(tid: int, budget: int = 240) -> dict:
+    """等 L2 腿到终态（非 running/None）再取证；超时如实返回当前态（不伪造终态）。"""
+    deadline = time.time() + budget
+    while time.time() < deadline:
+        ev = l2_evidence(tid)
+        leg = ev.get("l2_leg") or {}
+        if leg.get("status") not in (None, "running"):
+            return ev
+        time.sleep(5)
+    return l2_evidence(tid)
+
+
+def build_record(lang: str, idx: int, tid: int, row: dict, t0: float, ev: dict) -> dict:
+    return {"lang": lang, "idx": idx, "task_id": tid,
+            "status": (row or {}).get("status"),
+            "error": ((row or {}).get("error") or "")[:200],
+            "cost_yuan_est": cost_of_task(tid), "duration_s": round(time.time() - t0, 1),
+            **ev, "judge": judge(lang, ev)}
+
+
+def report(rec: dict) -> None:
+    j = rec["judge"]
+    leg = rec.get("l2_leg") or {}
+    print(f"[cell] {rec['lang']}#{rec['idx']} tid={rec['task_id']} status={rec['status']} "
+          f"cost≈¥{rec['cost_yuan_est']} {rec['duration_s']}s | J1={j['J1_found_endpoints']} "
+          f"J2={j['J2_service_ready']} J3={j['J3_tests_ran']} | eps={j['endpoints_total']} "
+          f"passed={j['passed']} failed={j['failed']} | "
+          f"leg={leg.get('status')}/{leg.get('verdict')}", flush=True)
 
 
 def main() -> int:
@@ -194,7 +225,18 @@ def main() -> int:
     ap.add_argument("--all", action="store_true")
     ap.add_argument("--idx", type=int, default=1)
     ap.add_argument("--timeout", type=int, default=1200)
+    ap.add_argument("--tid", type=int, help="事后补录：不点火，只从库内读该任务取证并写格记录")
     args = ap.parse_args()
+    if args.tid:
+        lang = args.lang
+        ev = wait_l2(args.tid, budget=300)
+        row = api("GET", f"/api/tasks/{args.tid}", login("dev", "dev123"))
+        rec = build_record(lang, args.idx, args.tid, row, time.time(), ev)
+        CELLS.mkdir(parents=True, exist_ok=True)
+        (CELLS / f"rx_{lang}_{args.idx}.json").write_text(
+            json.dumps(rec, ensure_ascii=False, indent=2), encoding="utf-8")
+        report(rec)
+        return 0
     plan = list(LANGS) if args.all else [args.lang]
     if in_peak():
         print(f"[gate] 高峰段 {time.strftime('%H:%M')}——禁下新格")
