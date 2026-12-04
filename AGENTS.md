@@ -80,8 +80,8 @@
 - ROUTE_EXTRACT_V2 翻默认开｜源码路由四档（java/js/php/py）是 L2 服务 JS·TS·Java·PHP 的前提，现默认关、点火用 env=1；四语言各 ≥1 格 J1~J3 通过后待拍板转默认（2026-12-04）
 
 ## 当前状态
-- **🚧 全语言接口补测：四语言起服务通、真格卡枚举（2026-12-04）**：端点链补四档源码路由提取（旗标 MTA_ROUTE_EXTRACT_V2 默认关）＋L2 接 JS/TS 起服务分支＋node 镜像补 pytest；真格 js 首格的 L2 仍 no_spec，真因 interface_endpoints.source 的 CHECK 没扩新来源、IntegrityError 被吞成降级。 @docs/任务卡-全语言接口测试补测批-20261204.md；data/reports/route_extract_probe/run_rx.py
-  ;#1856 绿；端口 8080/8081/8000；js ¥0.0262/tid 3089；余 8.19；cfbe1fc/1a1d5b2
+- **✅ 全语言接口测试打通：四语言 L2 腿全过（2026-12-04 低价窗）**：JS/TS/Java/PHP 各一格真机，用例全过零失败；Java 是唯一 L1+L2 双绿格；补了四档源码路由提取（旗标默认关）＋JS/TS 起服务分支＋node 镜像 pytest。三处平台 bug 当场修：CHECK 枚举、TS 类型闸缺 node、靶场旧测试文件。 @docs/任务卡-全语言接口测试补测批-20261204.md；docs/能力×语言矩阵-20261204.md；data/reports/route_extract_probe/run_rx.py
+  ;#tid 3090/3091/3093/3094；¥0.17；1859 绿；余 6.88；cfbe1fc/644784c/ed8b654；JS L1 假缺陷待修
 - **📝 三项行为扩展设计文档＋昨夜结果更正（2026-12-04，读码读库＋容器探针，待拍板）**：三项重心重排——B-B6 改串行对照自证（零声明）、C1 改静态引导选页＋词表分级、B3 改资格判定＋oracle 强度＋写请求计数；新增两项前置：L2 腿结论不进任务级、C2 测量空转。 @docs/设计方案-三项行为扩展与两项前置-20261204.md
   ;#探针=data/reports/design_probe_20261204/render.py（平台真实渲染器，容器内跑）；实锤=B3 v1 两类错/C1 词表碰撞误命中/C2 测量 API 不可达
   ;#待拍板 D1~D6（推荐=LEVELS 先回退默认关/阶段 0 止血/走自证/废弃 db 核对/修 C2/下执行令）；预算 ≈¥0.3
