@@ -12,7 +12,7 @@
 
 - 三包验收批｜三批判读 PASS，但能力主张经复核降级（管线通、断言跑了≠缺陷类型被有效测量）：B-B5 无检出实证、C2 测量空转、B2 静态空转、C1 误报闸零暴露、L2 腿结论不进任务级（2026-12-04 复核）→ docs/三包总验收报告-20261203.md（顶部更正块）
   ;#22 格 ¥0.37；tid 3055-3085；data/reports/r2_accept/q*_judgment.md；重标表=@docs/设计方案-三项行为扩展与两项前置-20261204.md §2
-- pytest 基线｜1821 绿 1 skip（2026-12-03 五件接线+防翻三修后全量 184s）→ 命令 `D:\Users\xianggu\anaconda3\python.exe -m pytest tests/`（坑：AutoClaw 把自带 Python 前置 PATH，裸 `python` 无 pytest；worker 线程泄漏已修 61d43da）
+- pytest 基线｜1856 绿 1 skip（2026-12-04 全语言接口补测后全量 199s）→ 命令 `D:\Users\xianggu\anaconda3\python.exe -m pytest tests/`（坑：AutoClaw 把自带 Python 前置 PATH，裸 `python` 无 pytest；worker 线程泄漏已修 61d43da）
 - 守卫｜module_check 142 OK + 探针 30 PASS（2026-12-03 三包装配后复核）→ scripts/module_check.py
 - bench3 检出率｜189/213=88.7%±5.1pp（r1 90.1/r2 83.1/r3 93.0）；BugsInPy 梯度 0/8（真仓库需求笼统探不到缺陷细节）（2026-11-23）→ docs/bench3三方基准实验报告-20261122.md
 - 指标表 v1｜完成率 100% 批内/工具微 86.4%/幻觉可核对 4.76%/P50=36.2s；30 格=提示词 v1（2026-11-25）→ docs/主方向指标表-v0-20261124.md
@@ -42,6 +42,7 @@
 - 黄金演示｜data/reports/golden_demo/run_golden_demo.py（--dry 12/12；未入库=F3）（2026-11-27）；冒烟驱动器 data/reports/loop1_verify/run_cell_ledger.py；Q4 冒烟 data/reports/q4_smoke/（2026-11-26）
 - 闲时总包 v3｜队列 QP+Q0~Q14+QC+提示词（已入闲时队列）；F-1109-02 对码修正=④⑤⑥⑦⑨ 已落地勿重做（2026-12-02）→ docs/闲时总包v3-待办清单-20261202.md（卡内含全部文件指针）
 - R1b 六语言默认态｜18/18 合法终态 PASS；js/ts 检出满格、php 诚实出口保型；go 争议全显喂 Q0；php 误分类立 QP；python 误报 1/3 QC 未触发；介入率 33.3%（2026-12-02）→ docs/任务卡-R1b-六语言默认态回归半段-20261202.md
+- 全语言接口补测批｜预注册卡 J1~J4 判据冻结（每语言 1 格、停车线 ¥1.0、三振）＋驱动器＋四语言起服务零 API 自检（2026-12-04）→ docs/任务卡-全语言接口测试补测批-20261204.md；data/reports/route_extract_probe/run_rx.py（cells/ 落档）；svc_smoke.py
 
 ### 决策与约束
 
@@ -76,8 +77,11 @@
 - 阶段 2 令 B｜B3 不过→预注册判据维持记录；假设单策略已定稿：2026-12-02 拍板 A=cx1 配置整套翻默认开（已执行冒烟过，见当前状态）→ docs/任务卡-阶段2-令B消融-coupon误报归因-20261130.md；hypgate_validation.md
 - 复核后续路线｜R6 翻默认开已执行；六语言半段 R1b 已执行 PASS；三包+go 修复卡执行令已下（v3 队列入闲时任务）；再往后待拍板=R3 选型层/R4 loop 收尾/R5 冻结留出复测/D4 假设单终局对照（2026-12-02）→ docs/复核-拍板A默认开-缺口与后续路线-20261202.md §4
 - 求职双项目选型｜LightRAG+AgentScope 主推待拍板，拍板后出吃透排期+改造任务卡（2026-11-29）→ docs/求职-双项目选型-20261129.md
+- ROUTE_EXTRACT_V2 翻默认开｜源码路由四档（java/js/php/py）是 L2 服务 JS·TS·Java·PHP 的前提，现默认关、点火用 env=1；四语言各 ≥1 格 J1~J3 通过后待拍板转默认（2026-12-04）
 
 ## 当前状态
+- **🚧 全语言接口补测：四语言起服务通、真格卡枚举（2026-12-04）**：端点链补四档源码路由提取（旗标 MTA_ROUTE_EXTRACT_V2 默认关）＋L2 接 JS/TS 起服务分支＋node 镜像补 pytest；真格 js 首格的 L2 仍 no_spec，真因 interface_endpoints.source 的 CHECK 没扩新来源、IntegrityError 被吞成降级。 @docs/任务卡-全语言接口测试补测批-20261204.md；data/reports/route_extract_probe/run_rx.py
+  ;#1856 绿；端口 8080/8081/8000；js ¥0.0262/tid 3089；余 8.19；cfbe1fc/1a1d5b2
 - **📝 三项行为扩展设计文档＋昨夜结果更正（2026-12-04，读码读库＋容器探针，待拍板）**：三项重心重排——B-B6 改串行对照自证（零声明）、C1 改静态引导选页＋词表分级、B3 改资格判定＋oracle 强度＋写请求计数；新增两项前置：L2 腿结论不进任务级、C2 测量空转。 @docs/设计方案-三项行为扩展与两项前置-20261204.md
   ;#探针=data/reports/design_probe_20261204/render.py（平台真实渲染器，容器内跑）；实锤=B3 v1 两类错/C1 词表碰撞误命中/C2 测量 API 不可达
   ;#待拍板 D1~D6（推荐=LEVELS 先回退默认关/阶段 0 止血/走自证/废弃 db 核对/修 C2/下执行令）；预算 ≈¥0.3
