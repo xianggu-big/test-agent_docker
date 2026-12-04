@@ -1,0 +1,5 @@
+<!doctype html><html><head><meta charset="utf-8"></head><body>
+<button id="submitBtn" onclick="submitOrder()">提交订单</button>
+<ul id="list"></ul>
+<script>var n=0; function submitOrder(){n++; var ul=document.getElementById('list'); ul.innerHTML=''; var li=document.createElement('li'); li.textContent='最新订单 #'+n; ul.appendChild(li);} window.__n=function(){return n;};</script>
+</body></html>
