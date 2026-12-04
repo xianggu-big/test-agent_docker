@@ -31,12 +31,17 @@ RUN apt-get update \
 
 # python3（F 卡 C5，2026-11-12）：L3 冒烟执行器=Python requests 打 127.0.0.1（同 C4 契约
 # 架构：执行器语言无关，语言只决定服务启动）——node20-jest 原本无 python3，
-# 与 java/php 镜像同源补法；pip 软链保证 `pip install requests` 原命令可用
+# 与 java/php 镜像同源补法
+# pytest+requests+jsonschema 烘焙（2026-12-04）：L2 契约用例=pytest 脚本，原注释称
+# "pip 软链保证 pip install requests 原命令可用"——实测不成立：bookworm 的 pip 受
+# PEP 668 管制，provision 里的 `pip install requests jsonschema` 在本镜像静默失败，
+# 且从未装过 pytest。与 java/php 镜像同法 --break-system-packages 直接烘焙。
 RUN apt-get update \
  && apt-get install -y --no-install-recommends python3 python3-pip \
  && rm -rf /var/lib/apt/lists/* \
  && ln -sf /usr/bin/pip3 /usr/local/bin/pip \
- && python3 --version && pip --version
+ && pip3 install --break-system-packages --no-cache-dir requests jsonschema pytest \
+ && python3 --version && pip --version && python3 -m pytest --version
 
 # 变异轨（任务卡-F 阶段 1 #7，2026-11-12）：StrykerJS 钉版本（§6 坑预判 1 防漂移）
 RUN npm install -g --no-audit --no-fund jest@29 ts-jest@29 typescript@5 @types/jest@29 \

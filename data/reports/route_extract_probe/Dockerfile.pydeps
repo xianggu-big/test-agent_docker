@@ -1,0 +1,10 @@
+# 派生构建（2026-12-04）：给现有 mta-test:node20-jest 追加契约用例执行器依赖层。
+# 不整体重建 docker/js-test/Dockerfile——那会重跑 npm 全局安装，jest/typescript 小版本
+# 可能漂移，波及已验收的 JS/TS 单测结果（版本可比性）。本层与该 Dockerfile 新增的
+# pip3 install 行逐字相同；全新机器直接按正式 Dockerfile 构建即可，无需本文件。
+# 用法（在本目录）：docker build -t mta-test:node20-jest -f Dockerfile.pydeps .
+# 原镜像备份标签：mta-test:node20-jest.bak-20261204（回滚：docker tag 备份标签覆盖回来）
+FROM mta-test:node20-jest.bak-20261204
+USER root
+RUN pip3 install --break-system-packages --no-cache-dir requests jsonschema pytest
+USER tester

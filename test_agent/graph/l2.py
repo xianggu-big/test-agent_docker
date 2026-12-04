@@ -430,6 +430,91 @@ def _detect_js_entry(ws: Path) -> str | None:
     return None
 
 
+def _detect_js_port(ws: Path, entry: str) -> int | None:
+    """JS/TS 服务端口探测（2026-12-04）：源码 .listen( 的实参——数字字面量 > 常量名回溯
+    （const PORT = process.env.PORT || 3000）。TS 入口在容器里编译、宿主无该文件，
+    故同时扫根目录与 src/ 下的 .ts。探不到=None（调用方落默认 L2_SERVICE_PORT）。"""
+    try:
+        cands = [ws / entry, *ws.glob("*.ts"), *(ws / "src").glob("*.ts")]
+        text = "\n".join(p.read_text(encoding="utf-8", errors="ignore") for p in cands if p.is_file())
+    except OSError:
+        return None
+    m = re.search(r"\.listen\(\s*([A-Za-z_$][\w$]*|\d{2,5})", text)
+    if not m:
+        return None
+    tok = m.group(1)
+    if tok.isdigit():
+        return int(tok)
+    cm = re.search(r"\b" + re.escape(tok) + r"\s*=\s*[^;\n]*?(\d{2,5})\b", text)
+    return int(cm.group(1)) if cm else None
+
+
+def _compile_ts(runner, container, ws: Path) -> str | None:
+    """TS 服务编译（2026-12-04）：npx tsc 按 tsconfig 编到 dist/，返回容器内入口
+    （package.json main 的 .js 版 > dist/{server,app,index,main}.js > dist/src/ 同名）。
+    类型错误默认仍产出 JS（noEmitOnError=false），故不看 tsc 退出码、只认产物存在；
+    无产物=None（调用方如实终止，不猜入口）。"""
+    if not (ws / "tsconfig.json").is_file():
+        return None
+    try:
+        runner.exec_in(container, ["sh", "-c", "cd /work && npx tsc -p tsconfig.json --outDir dist"],
+                       timeout_s=300)
+    except Exception as e:      # noqa: BLE001 —— 编译炸了按无产物处理，原因走入口缺失消息
+        log.warning("tsc 编译异常 task 容器 %s: %s", getattr(container, "name", container), e)
+        return None
+    names = ["server", "app", "index", "main"]
+    try:
+        main = json.loads((ws / "package.json").read_text(encoding="utf-8", errors="ignore")).get("main") \
+            if (ws / "package.json").is_file() else None
+    except (json.JSONDecodeError, OSError):
+        main = None
+    cands: list[str] = []
+    if isinstance(main, str) and main:
+        stem = re.sub(r"\.ts$", "", main.replace("\\", "/").lstrip("./"))
+        cands += [f"dist/{stem}.js", f"{stem}.js"]
+    cands += [f"dist/{n}.js" for n in names] + [f"dist/src/{n}.js" for n in names]
+    for c in cands:
+        if not re.fullmatch(r"[A-Za-z0-9_][\w\-/]*\.js", c) or ".." in c:
+            continue
+        if runner.exec_in(container, ["test", "-f", f"/work/{c}"], timeout_s=10).exit_code == 0:
+            return c
+    return None
+
+
+def _l2_image_for(lang: str) -> str:
+    """L2 执行镜像选型（按 primary_language；未知语言落 py312）。
+    2026-12-04 补 javascript/typescript→node 镜像：此前 JS/TS 落 py312 镜像（没有 node）。"""
+    return {"go": config.IMAGE_GO, "java": config.IMAGE_JAVA, "php": config.IMAGE_PHP,
+            "javascript": config.IMAGE_JS, "typescript": config.IMAGE_JS}.get(lang, config.IMAGE_PY)
+
+
+def _probe_deps_manifest(workspace, lang: str) -> str | None:
+    """依赖清单探测（复用 L1 同款 probe_deps_manifest；延迟导入防循环引用）。"""
+    from ..skills.builtin import probe_deps_manifest
+    return probe_deps_manifest(workspace, lang)
+
+
+def _ensure_js_test_deps(runner, container) -> tuple[bool, str]:
+    """JS/TS 镜像的契约用例执行器依赖自检（2026-12-04 实锤）：node 镜像原本没烘焙
+    pytest/requests/jsonschema，且 bookworm 的 pip 受 PEP 668 管制——旧 provision 的
+    `pip install requests jsonschema` 在该镜像里静默失败（exec 结果无人看）。
+    Dockerfile 已补烘焙；遇到未重建的旧镜像则 --break-system-packages 补装
+    （与 java/php 镜像同法）。失败如实返回，由 provision 终止本级。"""
+    probe = runner.exec_in(container, ["python3", "-c", "import pytest, requests, jsonschema"],
+                           timeout_s=20)
+    if probe.exit_code == 0:
+        return True, "已烘焙"
+    r = runner.exec_in(container, ["pip3", "install", "--break-system-packages", "-q",
+                                   "requests", "jsonschema", "pytest"], timeout_s=300)
+    if r.exit_code != 0:
+        return False, (r.stderr or r.stdout or "pip 无输出")[-300:]
+    return True, "provision 补装"
+
+
+_JS_ENTRY_HINT = ("未找到 JS/TS 服务入口（package.json main 或 server/app/index/main.js 含 "
+                  "listen(/createServer(；TS 需 tsconfig.json 可编译出 dist/*.js）")
+
+
 def _start_service_js(runner, container, entry: str, port: int) -> tuple[bool, str]:
     """JS 服务后台启动（node <entry>）→ TCP 就绪轮询（与 _start_service_go 同构）。
 
@@ -608,10 +693,13 @@ def make_l2_nodes(deps):
     def _collect_app_logs(state: L2State, round_no: int) -> None:
         # 黑盒能力补齐阶段1：应用日志分流落库（采集→宿主快照→解析→app_logs）。
         # 失败只留痕不炸主链路——日志账本缺席不该拖垮测试执行本身。
+        # lang 取实际语言（2026-12-04，原硬编码 "python"：非 Python 服务的日志按
+        # Python 规则解析=语言规则形同虚设；app_logs._rules_for 对未知语言有通用兜底）
         try:
             info = collect_and_store_app_logs(
                 deps.runner, deps.runner.client.containers.get(state["container_name"]),
-                conn, state["task_id"], round_no, Path(state["workspace"]), lang="python")
+                conn, state["task_id"], round_no, Path(state["workspace"]),
+                lang=state.get("primary_language") or "python")
             if info.get("stored"):
                 msg(state["session_id"],
                     f"[L2·app-logs] 第{round_no}轮应用日志：错误 {info['error_count']} 行 / "
@@ -665,20 +753,32 @@ def make_l2_nodes(deps):
         tid = state["task_id"]
         runner = deps.runner
         # F 卡阶段 1 #7 + 能力补齐（2026-11-10/12）：契约用例=Python requests 黑盒
-        # （打 127.0.0.1 的服务）——四语言按 primary_language 分发镜像与服务启动：
-        # go=go126（烘焙 python3）/java=jdk17-maven+python3（pom 同容器 mvn run）/
-        # php=php83+python3（内置服务器）/python=py312+uvicorn（旧路径逐字节不变）
+        # （打 127.0.0.1 的服务）——按 primary_language 分发镜像与服务启动：
+        # go=go127（烘焙 python3）/java=jdk17-maven+python3（pom 同容器 mvn run）/
+        # php=php83+python3（内置服务器）/python=py312+uvicorn（旧路径逐字节不变）/
+        # javascript·typescript=node20-jest+python3（2026-12-04 接线：此前落 py312 镜像且无启动分支）
         lang = state.get("primary_language") or "python"
         is_go = lang == "go"   # fc6406d 重构把赋值删了但判断残留——UnboundLocalError 运行时炸弹（2026-11-13 修）
-        image = {"go": config.IMAGE_GO, "java": config.IMAGE_JAVA,
-                 "php": config.IMAGE_PHP}.get(lang, config.IMAGE_PY)
+        is_js = lang in ("javascript", "typescript")
+        image = _l2_image_for(lang)
         container = runner.ensure_container(image, state["container_name"], fresh=True)
         runner.copy_dir_into(container, state["workspace"])
         deps.registry.invoke(tid, deps.skills["install_deps"], {
             "container_name": state["container_name"],
-            "has_requirements": (Path(state["workspace"]) / "requirements.txt").exists()})
+            "has_requirements": (Path(state["workspace"]) / "requirements.txt").exists(),
+            # JS/TS：按清单真装项目依赖（Express 等框架不装则服务起不来）；其余语言维持旧传参不变
+            "deps_manifest": _probe_deps_manifest(state["workspace"], lang) if is_js else None})
         # 测试执行器依赖（v0 单容器：requests+jsonschema 随开关装，同 hypothesis 先例）
-        if not is_go:
+        if is_js:
+            ok, note = _ensure_js_test_deps(runner, container)
+            if not ok:
+                _leg_update(tid, status="failed", verdict="stop",
+                            stop_reason=f"测试执行器依赖安装失败：{note}", finished_at=_now())
+                msg(state["session_id"], f"[L2·provision] pytest/requests 安装失败：{note}：本级如实终止")
+                return {"done": True, "verdict": "stop", "service_ready": False,
+                        "stop_reason": "测试执行器依赖安装失败"}
+            msg(state["session_id"], f"[L2·provision] 契约用例执行器依赖就绪（{note}）")
+        elif not is_go:
             runner.exec_in(container, ["pip", "install", "-q", "requests", "jsonschema"],
                            timeout_s=300)
         if is_go:
@@ -744,6 +844,32 @@ def make_l2_nodes(deps):
                         "stop_reason": why}
             msg(state["session_id"],
                 f"[L2·provision] PHP 服务就绪（内置服务器 127.0.0.1:{port}）")
+            return {"service_port": port, "service_ready": True}
+        if is_js:
+            # JS/TS 服务启动（2026-12-04 接线；_start_service_js 自 11-12 起有定义无调用点）：
+            # JS=_detect_js_entry；TS=先 npx tsc 编到 dist/ 再按同法找入口；
+            # 端口跟随源码 .listen( 实参（硬编码 8080/3000 等很常见），探不到落默认
+            ws = Path(state["workspace"])
+            entry = _detect_js_entry(ws)
+            if entry is None and (ws / "tsconfig.json").is_file():
+                entry = _compile_ts(runner, container, ws)
+            if not entry:
+                _leg_update(tid, status="failed", verdict="stop",
+                            stop_reason=_JS_ENTRY_HINT, finished_at=_now())
+                msg(state["session_id"], f"[L2·provision] {_JS_ENTRY_HINT}：本级如实终止")
+                return {"done": True, "verdict": "stop", "service_ready": False,
+                        "stop_reason": "未找到 JS/TS 服务入口"}
+            port = _detect_js_port(ws, entry) or int(config.L2_SERVICE_PORT)
+            ok, why = _start_service_js(runner, container, entry, port)
+            if not ok:
+                _collect_app_logs(state, 1)
+                _leg_update(tid, status="failed", verdict="stop",
+                            stop_reason=f"JS/TS 服务启动失败：{why}", finished_at=_now())
+                msg(state["session_id"], f"[L2·provision] JS/TS 服务启动失败：{why}")
+                return {"done": True, "verdict": "stop", "service_ready": False,
+                        "stop_reason": "JS/TS 服务启动失败"}
+            msg(state["session_id"],
+                f"[L2·provision] JS/TS 服务就绪（node {entry}，127.0.0.1:{port}）；契约用例=Python requests 黑盒")
             return {"service_port": port, "service_ready": True}
         app_module = _detect_app_module(Path(state["workspace"]))
         if not app_module:

@@ -355,6 +355,7 @@ UNDERSTAND_ENABLED = _flag("MTA_UNDERSTAND", False)
 GEN_MAX_CASES = int(os.environ.get("MTA_GEN_MAX_CASES", "10") or 10)
 
 # —— 四级双轨 P1（L2 集成层，docs/四级双轨测试框架研究规划.md §3.2/§3.5/§11） ——
+ROUTE_EXTRACT_V2_ENABLED = _flag("MTA_ROUTE_EXTRACT_V2", False)  # L2 端点降级链补档（2026-12-04）：spec→Go 之后新增源码路由档（Spring 注解/JS·TS 注册行与原生 http 条件/PHP 注册行与前置控制器/无文档 FastAPI 装饰器），确定性正则零 LLM。默认关=验收批（js/java/php 各≥1 格真机）PASS 后再请拍板翻默认；关态下提取链逐字节不变
 LEVELS_ENABLED = _flag("MTA_LEVELS", True)   # D9 串行任务接力总开关：True=API 下发在 L1 后自动接力 L2 leg（2026-12-04 用户拍板翻默认开=三包验收批 Q6 PASS：Go 契约轨 2/2 真执行+A1/A2 有消费点；L2 leg 对带 OpenAPI 文档或 Go 路由的项目触发；启动服务分支有 python/go/java/php，js 的 _start_service_js 无调用点；历史只在 python/go 上真跑过（java/php 零执行未验证）。2026-12-04 更正：此前注释写“js/java/php 无 L2 链不受影响”不准确；env=0 可关回）
 
 # —— E6 集成层消融三开关（S0，2026-10-31；默认 True=全轨，消融格 L2E1/L2E2/L2E3 逐个关） ——

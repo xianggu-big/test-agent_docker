@@ -12,8 +12,11 @@ $ref 处理：resolve_refs 确定性展开 components/schemas 引用（深度限
 """
 import json
 import logging
+import os
 import re
 from pathlib import Path
+
+from .. import config
 
 log = logging.getLogger(__name__)
 
@@ -143,6 +146,384 @@ def parse_openapi(spec: dict) -> list[dict]:
     return out
 
 
+# ———————————————— D4 降级链补档（2026-12-04） ————————————————
+# 背景：此前链只有 spec → Go 路由 → proto。JS/TS/Java/PHP（以及不带 openapi.json 的
+# FastAPI）项目一律 no_spec 跳过——test_levels 全表实证 L2 腿历史只在 python/go 真跑过，
+# 与用户口径"多语言全绿、非对角线"（2026-11-10）不符。②框架路由档自 P2 起一直是占位。
+# 补四档确定性路由提取（纯正则、零 LLM）：schema 如实 None、documented_codes=[]（未声明）。
+# 旗标 MTA_ROUTE_EXTRACT_V2 默认关（行为变更默认关纪律）：验收批 PASS 后再翻默认。
+_V2_SOURCE_EXTS = {
+    "java": (".java",),
+    "js": (".js", ".mjs", ".cjs", ".ts", ".mts", ".cts"),
+    "php": (".php",),
+    "py": (".py",),
+}
+_V2_SKIP_DIRS = {".git", "__pycache__", "node_modules", "vendor", ".venv", "venv", "dist",
+                 "build", "coverage", "target", "__tests__", "test", "tests", "spec", "__mocks__"}
+_V2_SKIP_FILE_RE = re.compile(r"(\.test\.|\.spec\.|\.d\.ts$|^test_|^conftest\.|_test\.java$|Test\.java$|Tests\.java$|/tests?/)")
+_HTTP_VERB = r"get|post|put|delete|patch"
+
+
+def _strip_comments(text: str, line_prefixes: tuple) -> str:
+    """去块注释与整行注释——注释掉的路由不提取。字符串字面量里的注释符极罕见，容忍。"""
+    text = re.sub(r"/\*.*?\*/", "", text or "", flags=re.S)
+    return "\n".join(ln for ln in text.splitlines()
+                     if not ln.strip().startswith(line_prefixes))
+
+
+def _join_path(base: str | None, path: str | None) -> str:
+    base, path = base or "", path or ""
+    base = base if base.startswith("/") else "/" + base
+    path = path if not path or path.startswith("/") else "/" + path
+    if path == "/":
+        return base or "/"
+    return (base.rstrip("/") + path) or "/"
+
+
+def _regex_to_path(src: str) -> str:
+    """路由正则字面量 → spec 风格路径：^\\/books\\/(\\d+)$ → /books/{id}。
+    捕获组与常见字符类统一成路径参数（依次命名 id、id2…）；无法识别的形态如实保留。"""
+    s = (src or "").strip().replace("\\/", "/")
+    s = re.sub(r"^\^~?", "", s)
+    s = re.sub(r"\$+$", "", s)
+    s = re.sub(r"\\\((.*?)\\\)", "\x00", s)                  # JS 里转义的捕获组 \(…\)
+    s = re.sub(r"\((?:[^()\\]|\\.)*\)", "\x00", s)           # 捕获组
+    s = re.sub(r"\\[dD]\+|\\w\+|\[\^[/\]]*\]\+?|\.\+\?|\.\*|\.\+|\{[^}]*\}", "\x00", s)
+    segs = s.split("\x00")
+    out = segs[0]
+    for i, seg in enumerate(segs[1:], 1):
+        out += "{" + ("id" if i == 1 else f"id{i}") + "}" + seg
+    out = re.sub(r"/+", "/", out)
+    return out if out.startswith("/") else "/" + out
+
+
+def _mk_route(method: str, path: str, source: str, success: int = 200) -> dict:
+    path = re.sub(r"\{(\w+)(?::[^}]*)?\}", r"{\1}", path)     # Spring {id:\\d+} → {id}
+    path = re.sub(r":(\w+)", r"{\1}", path)                    # Express /books/:id → {id}
+    params = [{"name": p, "in": "path", "required": True, "schema": {}}
+              for p in re.findall(r"\{(\w+)\}", path)]
+    return {"method": method.upper(), "path": path, "operation_id": None,
+            "params": params, "request_schema": None, "response_schema": None,
+            "source": source, "success_code": success, "documented_codes": []}
+
+
+def _add_route(out: list, seen: set, method: str, path: str, source: str, success: int = 200) -> None:
+    key = (method.upper(), path)
+    if key in seen:
+        return
+    seen.add(key)
+    out.append(_mk_route(method, path, source, success))
+
+
+def _last_2xx(codes: list, default: int = 200) -> int:
+    """处理块内出现的成功码：取最后一个 2xx（快乐路径通常在块尾；块内 404 分支在前不算）。"""
+    ok = [int(c) for c in codes if 200 <= int(c) < 300]
+    return ok[-1] if ok else default
+
+
+def _block_end(text: str, open_idx: int, cap: int = 3000) -> int:
+    """从左花括号起按深度配对找到处理块结束位置（含嵌套 if）；中途遇到 stop 记号
+    （如 PHP 分支的 exit;）即止。字符串/正则里的花括号不解析——处理块里罕见，容忍。"""
+    end = min(len(text), open_idx + cap)
+    stop = text.find("exit;", open_idx, end)
+    if stop >= 0:
+        end = stop
+    depth = 0
+    for i in range(open_idx, end):
+        if text[i] == "{":
+            depth += 1
+        elif text[i] == "}":
+            depth -= 1
+            if depth == 0:
+                return i + 1
+    return end
+
+
+def _handler_window(text: str, start: int, cap: int = 600) -> str:
+    """注册行处理器的取码窗口：有函数体 {…} 就取到体尾（容忍体内分号），否则取到句尾
+    分号——不按固定字符数截，否则会串进下一条路由把它的 201 安到本行头上（单测实锤）。"""
+    limit = min(len(text), start + cap)
+    brace = text.find("{", start, min(limit, start + 200))
+    semi = text.find(";", start, limit)
+    if brace >= 0 and (semi < 0 or brace < semi):
+        return text[start:_block_end(text, brace, cap)]
+    if semi >= 0:
+        return text[start:semi]
+    return text[start:limit]
+
+
+def _v2_files(ws: Path, lang: str) -> dict:
+    """按语言档收集源文件 {相对路径: 文本}（测试文件/依赖目录/构建产物剔除）。
+    用 os.walk 带剪枝而不是 rglob：node_modules/.bin 里有 Docker 生成的、宿主无法
+    访问的链接，rglob 会在 is_file 上抛 WinError 1920（2026-12-04 实锤）。"""
+    out: dict = {}
+    for root, dirs, files in os.walk(ws):
+        dirs[:] = sorted(d for d in dirs if d not in _V2_SKIP_DIRS and not d.startswith("."))
+        for fn in sorted(files):
+            if Path(fn).suffix.lower() not in _V2_SOURCE_EXTS[lang]:
+                continue
+            rel_parts = (*Path(root).relative_to(ws).parts, fn)
+            if _V2_SKIP_FILE_RE.search("/".join(rel_parts)):
+                continue
+            try:
+                out["/".join(rel_parts)] = (Path(root) / fn).read_text(
+                    encoding="utf-8", errors="ignore")[:200000]
+            except OSError:
+                continue
+            if len(out) >= 300:
+                return out
+    return out
+
+
+# —— ⑥ Java：Spring 注解 ——
+_JAVA_CLASS_RE = re.compile(r"\b(?:class|interface|record)\s+(\w+)")
+_JAVA_MAPPING_RE = re.compile(r"@(Get|Post|Put|Delete|Patch)Mapping\b\s*(\([^)]*\))?")
+_JAVA_REQMAP_RE = re.compile(r"@RequestMapping\b\s*(\([^)]*\))?")
+
+
+def _first_path_arg(args: str | None) -> str:
+    """注解参数串里的首个路径字面量：位置参数、value=、path= 三种写法。"""
+    if not args:
+        return ""
+    m = re.search(r'(?:^\s*[({]?\s*|\bvalue\s*=\s*|\bpath\s*=\s*)\{?\s*"([^"]*)"', args.strip()[1:-1])
+    return m.group(1) if m else ""
+
+
+def parse_java_routes(files: dict) -> list[dict]:
+    """Spring 路由注解提取（确定性正则零 LLM）：类级 @RequestMapping 作前缀 +
+    方法级 @XxxMapping / @RequestMapping(method=…)。成功码：方法级 @ResponseStatus
+    写了 CREATED/201 → 201，其余 Spring 默认 200（不按 REST 惯例猜，防假失败）。"""
+    out: list[dict] = []
+    seen: set = set()
+    for text in files.values():
+        t = _strip_comments(text, ("//",))
+        mc = _JAVA_CLASS_RE.search(t)
+        head, body = (t[:mc.start()], t[mc.start():]) if mc else ("", t)
+        base = ""
+        for m in _JAVA_REQMAP_RE.finditer(head):
+            base = _first_path_arg(m.group(1))
+            if base:
+                break
+        events = ([(m.start(), "x", m) for m in _JAVA_MAPPING_RE.finditer(body)]
+                  + [(m.start(), "r", m) for m in _JAVA_REQMAP_RE.finditer(body)])
+        for _pos, kind, m in sorted(events, key=lambda e: e[0]):
+            args = m.group(2) if kind == "x" else m.group(1)
+            if kind == "x":
+                method = m.group(1)
+            else:
+                mm = re.search(r"RequestMethod\.(\w+)", args or "")
+                method = mm.group(1) if mm else "GET"       # 未写 method=语义不明，按 GET 试探
+            full = _join_path(base, _first_path_arg(args))
+            tail = body[m.end():m.end() + 400]
+            brace = tail.find("{")
+            ann = tail[:brace if brace >= 0 else 400]
+            _add_route(out, seen, method, full, "java_route",
+                       201 if re.search(r"CREATED|\b201\b", ann) else 200)
+    out.sort(key=lambda e: (e["path"], e["method"]))
+    return out
+
+
+# —— ⑦ JS/TS：Express 注册行 / route 链 / 原生 http 条件分支 / NestJS 装饰器 ——
+_JS_BAD_OBJ = {"res", "response", "req", "request", "reply", "ctx", "client", "fetch", "agent",
+               "superagent", "http", "https", "fs", "JSON", "Object", "Array", "String", "Number",
+               "Promise", "console", "window", "document", "localStorage", "sessionStorage",
+               "Date", "Math", "Reflect", "descriptor", "process"}
+_JS_REG_RE = re.compile(r"\b([A-Za-z_$][\w$]*)\.(" + _HTTP_VERB + r")\s*\(\s*([\"'])(/[^\"']*)\3")
+_JS_USE_RE = re.compile(r"\b([A-Za-z_$][\w$]*)\.use\(\s*([\"'])(/[^\"']*)\2\s*,\s*([A-Za-z_$][\w$]*)\s*\)")
+_JS_CHAIN_RE = re.compile(r"\b([A-Za-z_$][\w$]*)\.route\(\s*([\"'])(/[^\"']*)\2\s*\)((?:\s*\.\w+\([^()]*\))*)")
+_JS_METHOD_LIT = re.compile(r"\bmethod\s*===?\s*[\"'](GET|POST|PUT|DELETE|PATCH)[\"']", re.I)
+_JS_PATH_LIT = re.compile(r"\b(?:pathname|path|url)\s*===?\s*[\"'](/[^\"'?#]*)")
+_JS_PATH_RE = re.compile(r"\b(?:pathname|path|url)\.match\(\s*/(.+?)/\s*\)")
+_JS_MATCH_VAR_RE = re.compile(r"\b([A-Za-z_$][\w$]*)\s*=\s*[\w$.]*\.match\(\s*/(.+?)/\s*\)")
+_JS_STATUS_RE = re.compile(r"(?:writeHead\s*\(\s*|\.status\s*\(\s*|statusCode\s*=\s*)(\d{3})")
+_NEST_CTRL_RE = re.compile(r"@Controller\s*\(\s*(?:\{\s*path\s*:\s*)?([\"'])([^\"']*)\1")
+_NEST_METHOD_RE = re.compile(r"@(Get|Post|Put|Delete|Patch)\b\s*(?:\(\s*([\"'])([^\"']*)\2\s*\))?")
+
+
+def parse_js_routes(files: dict) -> list[dict]:
+    """JS/TS 路由提取（确定性正则零 LLM）：①Express/Koa/Fastify 注册行（含 app.use 挂载前缀）
+    ②app.route().get().post() 链 ③原生 http 的 if 条件（方法字面量+路径字面量/正则同一条件）
+    ④NestJS @Controller+@Get。成功码：处理块内最后一个 2xx，没写=Node 默认 200。"""
+    out: list[dict] = []
+    seen: set = set()
+    for text in files.values():
+        t = _strip_comments(text, ("//",))
+        base = {m.group(4): m.group(3) for m in _JS_USE_RE.finditer(t)}
+        regs = list(_JS_REG_RE.finditer(t))
+        for i, m in enumerate(regs):
+            obj, method, path = m.group(1), m.group(2), m.group(4)
+            if obj in _JS_BAD_OBJ:
+                continue
+            end = regs[i + 1].start() if i + 1 < len(regs) else len(t)
+            window = _handler_window(t, m.end())[:end - m.end()]
+            _add_route(out, seen, method, _join_path(base.get(obj, ""), path), "js_route",
+                       _last_2xx(_JS_STATUS_RE.findall(window)))
+        for m in _JS_CHAIN_RE.finditer(t):
+            obj, path, chain = m.group(1), m.group(3), m.group(4)
+            for meth in re.findall(r"\.(" + _HTTP_VERB + r")\s*\(", chain):
+                _add_route(out, seen, meth, _join_path(base.get(obj, ""), path), "js_route",
+                           _last_2xx(_JS_STATUS_RE.findall(_handler_window(t, m.end()))))
+        for cond in re.finditer(r"\b(?:if|else\s+if)\s*\(([^;{}]*?)\)\s*\{", t):
+            mm = _JS_METHOD_LIT.search(cond.group(1))
+            if not mm:
+                continue
+            cond_text = cond.group(1)
+            pm = _JS_PATH_LIT.search(cond_text)
+            path = pm.group(1) if pm else None
+            if path is None:
+                rm = _JS_PATH_RE.search(cond_text)
+                path = _regex_to_path(rm.group(1)) if rm else None
+            if path is None:
+                # 常见写法：const m = url.pathname.match(/…/) 先存变量，条件里只引用变量
+                #（2026-12-04 js-api-book 实锤）→ 回溯该条件之前最近一次对被引用变量的赋值
+                for am in _JS_MATCH_VAR_RE.finditer(t[:cond.start()]):
+                    if re.search(r"(?<![\w.$])" + re.escape(am.group(1)) + r"\b", cond_text):
+                        path = _regex_to_path(am.group(2))
+            if path is None:
+                continue
+            block = t[cond.end() - 1:_block_end(t, cond.end() - 1)]
+            _add_route(out, seen, mm.group(1), path, "js_route",
+                       _last_2xx(_JS_STATUS_RE.findall(block)))
+        ctrl = list(_NEST_CTRL_RE.finditer(t))
+        for i, c in enumerate(ctrl):
+            seg_end = ctrl[i + 1].start() if i + 1 < len(ctrl) else len(t)
+            for m in _NEST_METHOD_RE.finditer(t, c.end(), seg_end):
+                sub = m.group(3) or ""
+                full = _join_path(c.group(2), sub.lstrip("/"))
+                # HttpCode 只认本方法的装饰器区（到方法体 { 为止），不越到下一个方法
+                brace = t.find("{", m.end(), m.end() + 200)
+                stop = brace if 0 <= brace < seg_end else min(seg_end, m.end() + 200)
+                hc = re.search(r"HttpCode\s*\(\s*(?:HttpStatus\.CREATED|\d+)", t[m.end():stop])
+                success = 201 if hc and ("CREATED" in hc.group(0) or "201" in hc.group(0)) else 200
+                _add_route(out, seen, m.group(1), full, "js_route", success)
+    out.sort(key=lambda e: (e["path"], e["method"]))
+    return out
+
+
+# —— ⑧ PHP：框架注册行 / 前置控制器条件分支 ——
+_PHP_REG_RE = re.compile(
+    r"(?:\$app|\$router|\$group|\$api|Route|app)\s*(?:->|::)\s*(" + _HTTP_VERB + r")\s*\(\s*([\"'])(/[^\"']*)\2",
+    re.I)
+_PHP_METHOD_LIT = re.compile(
+    r"\$method\s*===?\s*[\"'](GET|POST|PUT|DELETE|PATCH)[\"']"
+    r"|\$_SERVER\s*\[\s*[\"']REQUEST_METHOD[\"']\s*\]\s*===?\s*[\"'](GET|POST|PUT|DELETE|PATCH)[\"']",
+    re.I)
+_PHP_PATH_LIT = re.compile(r"\$path\s*===?\s*[\"'](/[^\"'?#]*)")
+_PHP_PATH_RE = re.compile(r'preg_match\s*\(\s*(["\'])(.)\^?((?:[^"\']|\\.)*)\2\1\s*,\s*\$path')
+_PHP_STATUS_RE = re.compile(r"http_response_code\s*\(\s*(\d{3})|->json\s*\([^)]*,\s*(\d{3})\s*\)")
+
+
+def _php_codes(window: str) -> list:
+    return [a or b for a, b in _PHP_STATUS_RE.findall(window)]
+
+
+def parse_php_routes(files: dict) -> list[dict]:
+    """PHP 路由提取（确定性正则零 LLM）：①Laravel Route::get / Slim $app->get 注册行
+    ②前置控制器 if 条件（$method 字面量 + $path 字面量或 preg_match 正则）。
+    成功码：分支内 http_response_code(2xx) / ->json(x, 2xx) 的最后一个，没写=PHP 默认 200。
+    诚实边界：$app->group("/api", …) 的分组前缀不解析（v1 不猜）。"""
+    out: list[dict] = []
+    seen: set = set()
+    for text in files.values():
+        t = _strip_comments(text, ("//", "#", "<?php //"))
+        for m in _PHP_REG_RE.finditer(t):
+            _add_route(out, seen, m.group(1), m.group(3), "php_route",
+                       _last_2xx(_php_codes(_handler_window(t, m.end()))))
+        for cond in re.finditer(r"\bif\s*\(([^;{}]*?)\)\s*\{", t):
+            mm = _PHP_METHOD_LIT.search(cond.group(1))
+            if not mm:
+                continue
+            pm = _PHP_PATH_LIT.search(cond.group(1))
+            path = pm.group(1) if pm else None
+            if path is None:
+                rm = _PHP_PATH_RE.search(cond.group(1))
+                path = _regex_to_path(rm.group(3)) if rm else None
+            if path is None:
+                continue
+            method = mm.group(1) or mm.group(2)
+            block = t[cond.end() - 1:_block_end(t, cond.end() - 1)]
+            _add_route(out, seen, method, path, "php_route", _last_2xx(_php_codes(block)))
+    out.sort(key=lambda e: (e["path"], e["method"]))
+    return out
+
+
+# —— ⑨ Python：FastAPI 装饰器（②占位兑现；Flask 启动未接线，不提取防起服务白跑） ——
+_PY_DECORATOR_RE = re.compile(r"@\s*([A-Za-z_]\w*)\.(get|post|put|delete|patch|api_route|route)\s*\(")
+_PY_PREFIX_RE = re.compile(r"([A-Za-z_]\w*)\s*=\s*APIRouter\s*\([^)]*?\bprefix\s*=\s*([\"'])(/[^\"']*)\2")
+
+
+def _balanced_args(text: str, open_idx: int) -> str:
+    """从左括号起到配对右括号的参数串（容忍 dependencies=[Depends(x)] 这类嵌套）。"""
+    depth, i = 0, open_idx
+    while i < len(text):
+        if text[i] == "(":
+            depth += 1
+        elif text[i] == ")":
+            depth -= 1
+            if depth == 0:
+                return text[open_idx + 1:i]
+        i += 1
+    return text[open_idx + 1:]
+
+
+def parse_py_routes(files: dict) -> list[dict]:
+    """FastAPI 路由装饰器提取（确定性正则零 LLM）：@app.get("/x") / @r.post("/x") /
+    @app.api_route("/x", methods=[…])，APIRouter(prefix=…) 作前缀。成功码：装饰器写明
+    status_code=201/HTTP_201_CREATED → 201，其余 FastAPI 默认 200。"""
+    out: list[dict] = []
+    seen: set = set()
+    for text in files.values():
+        t = _strip_comments(text, ("#",))
+        base = {m.group(1): m.group(3) for m in _PY_PREFIX_RE.finditer(t)}
+        for m in _PY_DECORATOR_RE.finditer(t):
+            obj, kind, args = m.group(1), m.group(2), _balanced_args(t, m.end() - 1)
+            pm = re.search(r"([\"'])(/[^\"']*)\1", args)
+            if not pm:
+                continue
+            if kind == "api_route":
+                methods = re.findall(r"[\"'](GET|POST|PUT|DELETE|PATCH)[\"']", args, re.I) or ["GET"]
+            elif kind == "route":
+                if not re.search(r"\bmethods\s*=", args):
+                    methods = ["GET"]
+                else:
+                    methods = re.findall(r"[\"'](GET|POST|PUT|DELETE|PATCH)[\"']", args, re.I) or ["GET"]
+            else:
+                methods = [kind]
+            sc = re.search(r"status_code\s*=\s*(?:status\.HTTP_(\d+)_\w+|(\d+))\b", args)
+            code = int(sc.group(1) or sc.group(2)) if sc else 200
+            success = code if 200 <= code < 300 else 200     # 204 No Content 如实保留
+            for meth in methods:
+                _add_route(out, seen, meth, _join_path(base.get(obj, ""), pm.group(2)), "py_route", success)
+    out.sort(key=lambda e: (e["path"], e["method"]))
+    return out
+
+
+def extract_source_routes(ws: Path) -> list[dict]:
+    """四档源码路由提取的总入口（按语言档依次试，取首个非空；全空=诚实降级 None 语义）。"""
+    ws = Path(ws)
+    java = _v2_files(ws, "java")
+    if java:
+        eps = parse_java_routes(java)
+        if eps:
+            return eps
+    js = _v2_files(ws, "js")
+    if js:
+        eps = parse_js_routes(js)
+        if eps:
+            return eps
+    php = _v2_files(ws, "php")
+    if php:
+        eps = parse_php_routes(php)
+        if eps:
+            return eps
+    py = _v2_files(ws, "py")
+    if py and any("FastAPI(" in t for t in py.values()):
+        eps = parse_py_routes(py)
+        if eps:
+            return eps
+    return []
+
+
 def probe_endpoint_source(ws: Path) -> tuple[list[dict] | None, str]:
     """D4 降级链探测：返回 (端点清单|None, 来源说明)。None = 无可用提取路径（诚实降级）。"""
     ws = Path(ws)
@@ -179,6 +560,12 @@ def probe_endpoint_source(ws: Path) -> tuple[list[dict] | None, str]:
         if eps:
             return eps, "go_route"
         log.warning("go 路由提取 0 端点（诚实降级）")
+    # 源码路由补档（2026-12-04，旗标 MTA_ROUTE_EXTRACT_V2 默认关）：Java/JS·TS/PHP 与
+    # 不带 openapi.json 的 FastAPI——此前这些项目一律落到 no_spec、L2 腿整条跳过。
+    if getattr(config, "ROUTE_EXTRACT_V2_ENABLED", False):
+        eps = extract_source_routes(ws)
+        if eps:
+            return eps, eps[0]["source"]
     # ④ .proto 源（黑包阶段4）：HTTP 源全部落空后兜底——产物为 service/rpc 异形
     #（grpc 轨消费；L2 HTTP 轨拿到也只作"项目确有接口面"的留痕，不入 interface_endpoints）
     for p in sorted(ws.glob("*.proto")):
